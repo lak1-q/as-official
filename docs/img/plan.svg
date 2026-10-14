@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 432" width="1140" height="648" font-family="'Segoe UI', Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="plan-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#6b7280"/>
+    </marker>
+  </defs>
+  <rect width="760" height="432" fill="#ffffff"/>
+  <text x="24" y="34" font-size="15" font-weight="600" fill="#111827">Четыре этапа ведут к пилоту, каждый закрывается проверкой</text>
+  <text x="24" y="54" font-size="11.5" fill="#4b5563">Сроки назначим после оценки команды. Ромб — проверка перед следующим этапом</text>
+
+  <g fill="none" stroke="#6b7280" stroke-width="1.25">
+    <path d="M130 144V160" marker-end="url(#plan-arrow)"/>
+    <path d="M130 232V248" marker-end="url(#plan-arrow)"/>
+    <path d="M130 320V336" marker-end="url(#plan-arrow)"/>
+  </g>
+
+  <g>
+    <rect x="24" y="72" width="712" height="72" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="1.25"/>
+    <line x1="534" y1="84" x2="534" y2="132" stroke="#d1d5db"/>
+    <path d="M552 96l12 12l-12 12l-12 -12z" fill="#ffffff" stroke="#6b7280" stroke-width="1.25"/>
+    <text x="40" y="112" font-weight="600" fill="#111827">Этап 1: подготовка</text>
+    <text x="224" y="96" font-size="11.5" fill="#4b5563">Согласовать темы с экспертом по АСУТП</text>
+    <text x="224" y="112" font-size="11.5" fill="#4b5563">Макеты экранов, схема базы данных</text>
+    <text x="224" y="128" font-size="11.5" fill="#4b5563">Первые 6 уроков (разделы 1–2)</text>
+    <text x="574" y="102" font-size="11.5" fill="#111827">Эксперт одобрил</text>
+    <text x="574" y="118" font-size="11.5" fill="#111827">уроки и макеты</text>
+  </g>
+  <g>
+    <rect x="24" y="160" width="712" height="72" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="1.25"/>
+    <line x1="534" y1="172" x2="534" y2="220" stroke="#d1d5db"/>
+    <path d="M552 184l12 12l-12 12l-12 -12z" fill="#ffffff" stroke="#6b7280" stroke-width="1.25"/>
+    <text x="40" y="200" font-weight="600" fill="#111827">Этап 2: ядро</text>
+    <text x="224" y="184" font-size="11.5" fill="#4b5563">Регистрация, путь курса, плеер урока</text>
+    <text x="224" y="200" font-size="11.5" fill="#4b5563">5 типов упражнений с проверкой</text>
+    <text x="224" y="216" font-size="11.5" fill="#4b5563">API-сервер и база данных</text>
+    <text x="574" y="190" font-size="11.5" fill="#111827">Первый урок</text>
+    <text x="574" y="206" font-size="11.5" fill="#111827">проходится целиком</text>
+  </g>
+  <g>
+    <rect x="24" y="248" width="712" height="72" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="1.25"/>
+    <line x1="534" y1="260" x2="534" y2="308" stroke="#d1d5db"/>
+    <path d="M552 272l12 12l-12 12l-12 -12z" fill="#ffffff" stroke="#6b7280" stroke-width="1.25"/>
+    <text x="40" y="288" font-weight="600" fill="#111827">Этап 3: геймификация</text>
+    <text x="224" y="272" font-size="11.5" fill="#4b5563">XP, серия дней, сердца, дневная цель</text>
+    <text x="224" y="288" font-size="11.5" fill="#4b5563">Экран прогресса</text>
+    <text x="224" y="304" font-size="11.5" fill="#4b5563">Напоминания по e-mail</text>
+    <text x="574" y="278" font-size="11.5" fill="#111827">XP и серия</text>
+    <text x="574" y="294" font-size="11.5" fill="#111827">считаются верно</text>
+  </g>
+  <g>
+    <rect x="24" y="336" width="712" height="72" rx="8" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb" stroke-width="2"/>
+    <line x1="534" y1="348" x2="534" y2="396" stroke="#d1d5db"/>
+    <path d="M552 360l12 12l-12 12l-12 -12z" fill="#2563eb" stroke="#2563eb" stroke-width="1.25"/>
+    <text x="40" y="376" font-weight="600" fill="#111827">Этап 4: контент и пилот</text>
+    <text x="224" y="360" font-size="11.5" fill="#4b5563">Остальные 12 уроков, админ-панель</text>
+    <text x="224" y="376" font-size="11.5" fill="#4b5563">Пилот на 20–30 студентах</text>
+    <text x="224" y="392" font-size="11.5" fill="#4b5563">Опрос и разбор метрик</text>
+    <text x="574" y="366" font-size="11.5" fill="#111827">Метрики собраны,</text>
+    <text x="574" y="382" font-size="11.5" fill="#111827">решение о развитии</text>
+  </g>
+</svg>
