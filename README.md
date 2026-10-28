@@ -1,6 +1,6 @@
 # АСУТП: обучение в стиле Duolingo (MVP)
 
-Веб-приложение (PWA) с короткими интерактивными уроками по основам АСУТП. Реализует MVP из [docs/mvp.md](docs/mvp.md).
+Веб-приложение (PWA) с короткими интерактивными уроками: курсы по АСУТП, теории автоматического управления, схемотехнике и Python, песочница для кода на Python и программ ПЛК на языках МЭК 61131-3, таблица лидеров.
 
 - **Клиент:** React 19 + TypeScript 7 + Vite 8, PWA. Маршруты — TanStack Router (`src/routes`), данные — TanStack Query, стили — Tailwind CSS 4 и компоненты shadcn (`radix-nova`, `src/components/ui`), линтер — Oxlint
 - **Сервер:** Python 3.12+ / FastAPI / SQLAlchemy
