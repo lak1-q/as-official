@@ -1,24 +1,35 @@
-"""Админка контента: уроки и задания редактируются прямо в базе."""
+"""Админка контента: курсы, уроки и задания редактируются прямо в базе."""
+import re
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import require_admin
-from ..exercises import ExerciseError, validate_exercise
+from ..exercises import ExerciseError, correct_text, public_payload, validate_exercise
+from ..grading import evaluate
 from ..importer import ContentError, export_content, import_content
-from ..models import DailyActivity, Exercise, ExerciseResult, Lesson, LessonAttempt, Section, User
-from ..services import aware, published_lessons, streak_from_days, user_today, valid_timezone
+from ..models import Course, DailyActivity, Exercise, ExerciseResult, Lesson, LessonAttempt, Section, User
+from ..services import aware, published_courses, published_lessons, streak_from_days, user_today, valid_timezone
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
 STATUSES = ("draft", "published", "archived")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+class CourseIn(BaseModel):
+    slug: str
+    number: int
+    title: str
+    description: str = ""
+    status: str | None = None
 
 
 class SectionIn(BaseModel):
@@ -89,23 +100,106 @@ def _lesson_dict(lesson: Lesson, with_exercises: bool = False) -> dict:
 
 # ---------------------------------------------------------------- структура
 
-@router.get("/content")
-def content(db: Session = Depends(get_db)) -> dict:
-    sections = db.scalars(select(Section).order_by(Section.number)).all()
+def _section_dict(section: Section) -> dict:
     return {
-        "sections": [
-            {"id": s.id, "number": s.number, "title": s.title, "lessons": [_lesson_dict(l) for l in s.lessons]}
-            for s in sections
-        ]
+        "id": section.id,
+        "course_id": section.course_id,
+        "number": section.number,
+        "title": section.title,
+        "lessons": [_lesson_dict(l) for l in section.lessons],
     }
 
 
-@router.post("/sections", status_code=status.HTTP_201_CREATED)
-def create_section(body: SectionIn, db: Session = Depends(get_db)) -> dict:
-    section = Section(number=body.number, title=body.title)
+def _course_dict(course: Course) -> dict:
+    return {
+        "id": course.id,
+        "slug": course.slug,
+        "number": course.number,
+        "title": course.title,
+        "description": course.description,
+        "status": course.status,
+        "sections": [_section_dict(s) for s in course.sections],
+    }
+
+
+def _get_course(db: Session, course_id: int) -> Course:
+    course = db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Курс не найден")
+    return course
+
+
+@router.get("/content")
+def content(db: Session = Depends(get_db)) -> dict:
+    courses = db.scalars(select(Course).order_by(Course.number)).all()
+    return {"courses": [_course_dict(c) for c in courses]}
+
+
+def _apply_course(course: Course, body: CourseIn) -> None:
+    if not _SLUG_RE.match(body.slug):
+        raise HTTPException(422, "Код курса: латиница в нижнем регистре, цифры и дефис")
+    if not body.title.strip():
+        raise HTTPException(422, "Нужно название курса")
+    if body.status is not None and body.status not in STATUSES:
+        raise HTTPException(422, f"Статус: {', '.join(STATUSES)}")
+    course.slug, course.number, course.title = body.slug, body.number, body.title.strip()
+    course.description = body.description.strip()
+    if body.status is not None:
+        course.status = body.status
+
+
+@router.post("/courses", status_code=status.HTTP_201_CREATED)
+def create_course(body: CourseIn, db: Session = Depends(get_db)) -> dict:
+    course = Course(status="draft")
+    _apply_course(course, body)
+    db.add(course)
+    _commit(db, "Курс с таким кодом или номером уже есть")
+    return _course_dict(course)
+
+
+@router.put("/courses/{course_id}")
+def update_course(course_id: int, body: CourseIn, db: Session = Depends(get_db)) -> dict:
+    course = _get_course(db, course_id)
+    _apply_course(course, body)
+    _commit(db, "Курс с таким кодом или номером уже есть")
+    return _course_dict(course)
+
+
+@router.delete("/courses/{course_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_course(course_id: int, db: Session = Depends(get_db)) -> None:
+    course = _get_course(db, course_id)
+    # Явно, а не через ON DELETE SET NULL: SQLite без PRAGMA foreign_keys его не выполняет.
+    db.execute(update(User).where(User.current_course_id == course.id).values(current_course_id=None))
+    db.delete(course)
+    db.commit()
+
+
+@router.get("/courses/{course_id}/exercises")
+def course_exercises(course_id: int, db: Session = Depends(get_db)) -> list[dict]:
+    """Все задания курса по порядку (раздел → урок → позиция) — для просмотра любого вопроса."""
+    course = _get_course(db, course_id)
+    return [
+        {
+            "id": e.id,
+            "type": e.type,
+            "prompt": e.payload.get("prompt", ""),
+            "position": e.position,
+            "section": {"number": s.number, "title": s.title},
+            "lesson": {"id": l.id, "number": l.number, "title": l.title, "status": l.status},
+        }
+        for s in course.sections
+        for l in s.lessons
+        for e in l.exercises
+    ]
+
+
+@router.post("/courses/{course_id}/sections", status_code=status.HTTP_201_CREATED)
+def create_section(course_id: int, body: SectionIn, db: Session = Depends(get_db)) -> dict:
+    _get_course(db, course_id)
+    section = Section(course_id=course_id, number=body.number, title=body.title)
     db.add(section)
-    _commit(db, "Раздел с таким номером уже есть")
-    return {"id": section.id, "number": section.number, "title": section.title, "lessons": []}
+    _commit(db, "Раздел с таким номером уже есть в курсе")
+    return _section_dict(section)
 
 
 @router.put("/sections/{section_id}")
@@ -114,7 +208,7 @@ def update_section(section_id: int, body: SectionIn, db: Session = Depends(get_d
     if section is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Раздел не найден")
     section.number, section.title = body.number, body.title
-    _commit(db, "Раздел с таким номером уже есть")
+    _commit(db, "Раздел с таким номером уже есть в курсе")
     return {"id": section.id, "number": section.number, "title": section.title}
 
 
@@ -229,12 +323,56 @@ def delete_exercise(exercise_id: int, db: Session = Depends(get_db)) -> None:
     db.commit()
 
 
+# ---------------------------------------------------------------- просмотр задания глазами ученика
+
+class PreviewAnswerIn(BaseModel):
+    answer: dict[str, Any]
+
+
+def _get_exercise(db: Session, exercise_id: int) -> Exercise:
+    exercise = db.get(Exercise, exercise_id)
+    if exercise is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Задание не найдено")
+    return exercise
+
+
+@router.get("/exercises/{exercise_id}/preview")
+def preview_exercise(exercise_id: int, db: Session = Depends(get_db)) -> dict:
+    """Задание в том виде, в каком его получает ученик (варианты перемешаны), плюс правильный ответ для автора."""
+    exercise = _get_exercise(db, exercise_id)
+    return {
+        "id": exercise.id,
+        "type": exercise.type,
+        "payload": public_payload(exercise.type, exercise.payload),
+        "correct_answer": correct_text(exercise.type, exercise.payload, exercise.answer),
+        "explanation": exercise.explanation,
+    }
+
+
+@router.post("/exercises/{exercise_id}/check")
+def check_preview_answer(exercise_id: int, body: PreviewAnswerIn, db: Session = Depends(get_db)) -> dict:
+    """Проверка ответа в режиме просмотра: та же логика, что у ученика, но без попытки, сердец и статистики."""
+    exercise = _get_exercise(db, exercise_id)
+    correct, details = evaluate(exercise.type, exercise.payload, exercise.answer, body.answer)
+    return {
+        "correct": correct,
+        "details": details,
+        "correct_answer": correct_text(exercise.type, exercise.payload, exercise.answer),
+        "explanation": exercise.explanation,
+    }
+
+
 # ---------------------------------------------------------------- импорт / экспорт
 
 @router.post("/import")
-def import_json(data: Any = Body(...), db: Session = Depends(get_db)) -> dict:
+def import_json(
+    data: Any = Body(...),
+    course_id: int | None = Query(None, description="Курс для файла, в котором только разделы"),
+    db: Session = Depends(get_db),
+) -> dict:
+    course = _get_course(db, course_id) if course_id is not None else None
     try:
-        return import_content(db, data)
+        return import_content(db, data, course=course)
     except ContentError as exc:
         raise HTTPException(422, str(exc))
 
@@ -266,13 +404,14 @@ def _retention(db: Session, users: list[User], days_after: int) -> dict:
 @router.get("/metrics")
 def metrics(db: Session = Depends(get_db)) -> dict:
     users = list(db.scalars(select(User).where(User.is_admin.is_(False))).all())
-    lessons = published_lessons(db)
+    # Первый урок — первый опубликованный урок любого курса.
+    first_lessons = [lessons[0].id for c in published_courses(db) if (lessons := published_lessons(db, c.id))]
 
     first_done = 0
-    if lessons:
+    if first_lessons:
         first_done = db.scalar(
             select(func.count(func.distinct(LessonAttempt.user_id))).where(
-                LessonAttempt.lesson_id == lessons[0].id, LessonAttempt.status == "completed"
+                LessonAttempt.lesson_id.in_(first_lessons), LessonAttempt.status == "completed"
             )
         ) or 0
 
@@ -287,23 +426,24 @@ def metrics(db: Session = Depends(get_db)) -> dict:
 
     stmt = (
         select(
-            Exercise.id, Section.number, Lesson.number, Exercise.position, Exercise.type,
+            Exercise.id, Course.title, Section.number, Lesson.number, Exercise.position, Exercise.type,
             func.count(ExerciseResult.id), func.sum(case((ExerciseResult.is_correct, 1), else_=0)),
         )
         .select_from(Exercise)
         .join(Lesson, Lesson.id == Exercise.lesson_id)
         .join(Section, Section.id == Lesson.section_id)
+        .join(Course, Course.id == Section.course_id)
         .join(ExerciseResult, ExerciseResult.exercise_id == Exercise.id)
-        .group_by(Exercise.id, Section.number, Lesson.number, Exercise.position, Exercise.type)
-        .order_by(Section.number, Lesson.number, Exercise.position)
+        .group_by(Exercise.id, Course.number, Course.title, Section.number, Lesson.number, Exercise.position, Exercise.type)
+        .order_by(Course.number, Section.number, Lesson.number, Exercise.position)
     )
     exercises = []
-    for ex_id, sec, les, pos, type_, answered, correct in db.execute(stmt).all():
+    for ex_id, course, sec, les, pos, type_, answered, correct in db.execute(stmt).all():
         correct = int(correct or 0)
         rate = round(correct / answered * 100)
         exercises.append(
             {
-                "exercise_id": ex_id, "section": sec, "lesson": les, "position": pos + 1, "type": type_,
+                "exercise_id": ex_id, "course": course, "section": sec, "lesson": les, "position": pos + 1, "type": type_,
                 "answered": answered, "accuracy": rate, "flagged": answered >= 5 and not 40 <= rate <= 90,
             }
         )

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import DailyActivity, Lesson, LessonAttempt, Section, User
+from .models import Course, DailyActivity, Lesson, LessonAttempt, Section, User
 
 
 def aware(dt: datetime) -> datetime:
@@ -75,11 +75,20 @@ def add_activity(db: Session, user: User, xp: int, minutes: float) -> None:
 
 # ---------------------------------------------------------------- путь курса
 
-def published_lessons(db: Session) -> list[Lesson]:
+def published_courses(db: Session) -> list[Course]:
+    return list(db.scalars(select(Course).where(Course.status == "published").order_by(Course.number)).all())
+
+
+def published_course(db: Session, course_id: int) -> Course | None:
+    course = db.get(Course, course_id)
+    return course if course is not None and course.status == "published" else None
+
+
+def published_lessons(db: Session, course_id: int) -> list[Lesson]:
     stmt = (
         select(Lesson)
         .join(Section)
-        .where(Lesson.status == "published")
+        .where(Section.course_id == course_id, Lesson.status == "published")
         .order_by(Section.number, Lesson.number)
     )
     return list(db.scalars(stmt).all())
@@ -92,12 +101,12 @@ def completed_lesson_ids(db: Session, user_id: int) -> set[int]:
     return set(db.scalars(stmt).all())
 
 
-def lesson_states(db: Session, user_id: int) -> dict[int, str]:
-    """completed — пройден, available — следующий по порядку, locked — закрыт."""
+def lesson_states(db: Session, user_id: int, course_id: int) -> dict[int, str]:
+    """Уроки курса: completed — пройден, available — следующий по порядку, locked — закрыт."""
     done = completed_lesson_ids(db, user_id)
     states: dict[int, str] = {}
     previous_done = True
-    for lesson in published_lessons(db):
+    for lesson in published_lessons(db, course_id):
         if lesson.id in done:
             states[lesson.id] = "completed"
             previous_done = True

@@ -1,6 +1,7 @@
 from collections.abc import Iterator
+from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -22,7 +23,29 @@ def get_db() -> Iterator[Session]:
         db.close()
 
 
-def init_db() -> None:
-    from . import models  # noqa: F401  (регистрирует таблицы)
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
-    Base.metadata.create_all(engine)
+
+def alembic_config(connection=None):
+    from alembic.config import Config
+
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS_DIR))
+    config.attributes["connection"] = connection
+    return config
+
+
+def init_db() -> None:
+    """Приводит схему базы к последней версии миграций.
+
+    Базы, созданные до появления миграций (через create_all), сначала помечаются ревизией,
+    которой соответствует их схема: 0001 — без курсов, head — уже с курсами (например, в тестах).
+    """
+    from alembic import command
+
+    with engine.begin() as conn:
+        tables = set(inspect(conn).get_table_names())
+        config = alembic_config(conn)
+        if "alembic_version" not in tables and "users" in tables:
+            command.stamp(config, "head" if "courses" in tables else "0001")
+        command.upgrade(config, "head")

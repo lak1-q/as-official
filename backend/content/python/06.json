@@ -1,0 +1,187 @@
+{
+  "number": 6,
+  "title": "Списки",
+  "lessons": [
+    {
+      "number": 1,
+      "title": "Списки и перебор",
+      "exercises": [
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "a = [3, 1, 2]\na.append(5)\nprint(a, len(a), a[-1])",
+          "output": "[3, 1, 2, 5] 4 5",
+          "explanation": "append добавляет элемент в конец списка."
+        },
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа? (ловушка!)",
+          "code": "a = [1, 2, 3]\nb = a\nb.append(4)\nprint(a)",
+          "output": "[1, 2, 3, 4]",
+          "explanation": "b = a не копирует список: обе переменные указывают на один объект. Копия — a.copy() или a[:]."
+        },
+        {
+          "type": "choice",
+          "prompt": "Как получить список чисел из строки «1 2 3»?",
+          "options": [
+            "list(map(int, s.split()))",
+            "int(s)",
+            "s.split(int)",
+            "list(s)"
+          ],
+          "correct": 0,
+          "explanation": "split() даёт список строк, map(int, ...) превращает каждую в число."
+        },
+        {
+          "type": "fill",
+          "prompt": "Сложите элементы списка в цикле.",
+          "code": "nums = [4, 8, 15]\ntotal = 0\nfor x ___ nums:\n    total += ___\nprint(total)",
+          "blanks": [
+            [
+              "in"
+            ],
+            [
+              "x"
+            ]
+          ],
+          "explanation": "for x in список перебирает элементы по очереди."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте числа в одной строке через пробел и выведите их сумму и максимум через пробел.",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "1 2 3\n",
+              "stdout": "6 3"
+            },
+            {
+              "stdin": "-5 10 2\n",
+              "stdout": "7 10",
+              "hidden": true
+            },
+            {
+              "stdin": "7\n",
+              "stdout": "7 7",
+              "hidden": true
+            }
+          ],
+          "solution": "nums = list(map(int, input().split()))\nprint(sum(nums), max(nums))",
+          "explanation": "sum и max работают с любым списком чисел."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте числа через пробел и выведите только положительные, через пробел, в исходном порядке.",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "1 -2 3 0 5\n",
+              "stdout": "1 3 5"
+            },
+            {
+              "stdin": "-1 -2\n",
+              "stdout": "",
+              "hidden": true
+            },
+            {
+              "stdin": "4 4 -4\n",
+              "stdout": "4 4",
+              "hidden": true
+            }
+          ],
+          "solution": "nums = list(map(int, input().split()))\npos = []\nfor x in nums:\n    if x > 0:\n        pos.append(x)\nprint(*pos)",
+          "explanation": "print(*список) печатает элементы через пробел."
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Сортировка и списковые включения",
+      "exercises": [
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "a = [5, 2, 8]\nb = sorted(a)\na.sort(reverse=True)\nprint(a, b)",
+          "output": "[8, 5, 2] [2, 5, 8]",
+          "explanation": "sorted создаёт новый список, sort меняет существующий."
+        },
+        {
+          "type": "predict",
+          "prompt": "Что напечатает списковое включение?",
+          "code": "print([x * x for x in range(1, 6) if x % 2 == 1])",
+          "output": "[1, 9, 25]",
+          "explanation": "[выражение for x in ... if условие] — короткая запись цикла с append."
+        },
+        {
+          "type": "choice",
+          "prompt": "Чем отличаются a.sort() и sorted(a)?",
+          "options": [
+            "sort() меняет список на месте и возвращает None, sorted() возвращает новый список",
+            "Ничем",
+            "sorted() меняет список на месте",
+            "sort() работает только со строками"
+          ],
+          "correct": 0,
+          "explanation": "Частая ошибка: a = a.sort() — после этого a равно None."
+        },
+        {
+          "type": "fill",
+          "prompt": "Получите список квадратов чисел от 1 до 10.",
+          "code": "squares = [___ for x in range(1, 11)]",
+          "blanks": [
+            [
+              "x * x",
+              "x ** 2"
+            ]
+          ],
+          "explanation": "Выражение перед for — что положить в список для каждого x."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте числа через пробел и выведите их, отсортированными по убыванию, через пробел.",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "3 1 2\n",
+              "stdout": "3 2 1"
+            },
+            {
+              "stdin": "10 -1 10 5\n",
+              "stdout": "10 10 5 -1",
+              "hidden": true
+            }
+          ],
+          "solution": "print(*sorted(map(int, input().split()), reverse=True))",
+          "explanation": "reverse=True сортирует по убыванию."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте слова через пробел и выведите самое длинное (если таких несколько — первое из них).",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "кот собака мышь\n",
+              "stdout": "собака"
+            },
+            {
+              "stdin": "аа бб в\n",
+              "stdout": "аа",
+              "hidden": true
+            },
+            {
+              "stdin": "один\n",
+              "stdout": "один",
+              "hidden": true
+            }
+          ],
+          "solution": "print(max(input().split(), key=len))",
+          "explanation": "max с key=len сравнивает слова по длине и при равенстве возвращает первое."
+        }
+      ]
+    }
+  ]
+}

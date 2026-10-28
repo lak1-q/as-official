@@ -1,0 +1,221 @@
+{
+  "number": 10,
+  "title": "Классы и объекты",
+  "lessons": [
+    {
+      "number": 1,
+      "title": "Классы",
+      "exercises": [
+        {
+          "type": "choice",
+          "prompt": "Что такое self в методе класса?",
+          "options": [
+            "Ссылка на объект, у которого вызван метод",
+            "Имя класса",
+            "Глобальная переменная",
+            "Ключевое слово для создания класса"
+          ],
+          "correct": 0,
+          "explanation": "d.bark() — то же, что Dog.bark(d): объект передаётся первым аргументом."
+        },
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "class Dog:\n    def __init__(self, name):\n        self.name = name\n\n    def bark(self):\n        return self.name + \": Гав!\"\n\nd = Dog(\"Шарик\")\nprint(d.bark())",
+          "output": "Шарик: Гав!",
+          "explanation": "__init__ вызывается при создании объекта и задаёт его атрибуты."
+        },
+        {
+          "type": "fill",
+          "prompt": "Допишите конструктор класса.",
+          "code": "class Point:\n    def ___(self, x, y):\n        ___.x = x\n        self.y = y",
+          "blanks": [
+            [
+              "__init__"
+            ],
+            [
+              "self"
+            ]
+          ],
+          "explanation": "Конструктор называется __init__, атрибуты объекта записываются через self."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "Rect",
+          "prompt": "Напишите класс Rect: конструктор Rect(width, height), методы area() и perimeter().",
+          "starter": "class Rect:\n    pass\n",
+          "tests": [
+            {
+              "check": "Rect(2, 3).area()",
+              "expected": 6
+            },
+            {
+              "check": "Rect(2, 3).perimeter()",
+              "expected": 10
+            },
+            {
+              "check": "Rect(5, 5).area()",
+              "expected": 25,
+              "hidden": true
+            },
+            {
+              "check": "Rect(1, 10).perimeter()",
+              "expected": 22,
+              "hidden": true
+            }
+          ],
+          "solution": "class Rect:\n    def __init__(self, width, height):\n        self.width = width\n        self.height = height\n\n    def area(self):\n        return self.width * self.height\n\n    def perimeter(self):\n        return 2 * (self.width + self.height)\n",
+          "explanation": "Методы получают данные объекта через self."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "BankAccount",
+          "prompt": "Напишите класс BankAccount: баланс balance сначала 0, методы deposit(amount) и withdraw(amount). Снять больше, чем есть на счёте, нельзя — выбросите ValueError.",
+          "starter": "class BankAccount:\n    pass\n",
+          "tests": [
+            {
+              "check": "a = BankAccount()\na.deposit(100)\na.withdraw(30)\na.balance",
+              "expected": 70
+            },
+            {
+              "check": "BankAccount().withdraw(1)",
+              "raises": "ValueError"
+            },
+            {
+              "check": "a = BankAccount()\na.deposit(5)\na.deposit(5)\na.balance",
+              "expected": 10,
+              "hidden": true
+            }
+          ],
+          "solution": "class BankAccount:\n    def __init__(self):\n        self.balance = 0\n\n    def deposit(self, amount):\n        self.balance += amount\n\n    def withdraw(self, amount):\n        if amount > self.balance:\n            raise ValueError('недостаточно средств')\n        self.balance -= amount\n",
+          "explanation": "Объект хранит состояние между вызовами методов — в этом смысл классов."
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Наследование и итоговый проект",
+      "exercises": [
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "class Animal:\n    def sound(self):\n        return \"...\"\n\nclass Cat(Animal):\n    def sound(self):\n        return \"Мяу\"\n\nfor a in [Animal(), Cat()]:\n    print(a.sound())",
+          "output": "...\nМяу",
+          "explanation": "Наследник переопределяет метод родителя; вызывается версия класса конкретного объекта."
+        },
+        {
+          "type": "choice",
+          "prompt": "Что делает super().__init__(...) в конструкторе наследника?",
+          "options": [
+            "Вызывает конструктор родительского класса",
+            "Создаёт новый родительский класс",
+            "Удаляет атрибуты родителя",
+            "Делает класс абстрактным"
+          ],
+          "correct": 0,
+          "explanation": "Так наследник сначала настраивает «родительскую часть» объекта, а затем добавляет свою."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "Square",
+          "prompt": "Классы Square(side) и Circle(r) наследуют Shape и переопределяют area(). Для круга π = 3.14159, результат округлите до 2 знаков.",
+          "starter": "class Shape:\n    def area(self):\n        return 0\n\n# опишите Square и Circle\n",
+          "tests": [
+            {
+              "check": "Square(3).area()",
+              "expected": 9
+            },
+            {
+              "check": "Circle(1).area()",
+              "expected": 3.14
+            },
+            {
+              "check": "isinstance(Circle(2), Shape)",
+              "expected": true,
+              "hidden": true
+            },
+            {
+              "check": "[round(s.area(), 2) for s in [Square(2), Circle(2)]]",
+              "expected": [
+                4,
+                12.57
+              ],
+              "hidden": true
+            }
+          ],
+          "solution": "class Shape:\n    def area(self):\n        return 0\n\nclass Square(Shape):\n    def __init__(self, side):\n        self.side = side\n\n    def area(self):\n        return self.side ** 2\n\nclass Circle(Shape):\n    def __init__(self, r):\n        self.r = r\n\n    def area(self):\n        return round(3.14159 * self.r ** 2, 2)\n",
+          "explanation": "Общий интерфейс area() позволяет обрабатывать разные фигуры одним циклом — это полиморфизм."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "word_stats",
+          "prompt": "Напишите функцию word_stats(text), которая возвращает словарь: words — число слов, unique — число разных слов без учёта регистра, longest — самое длинное слово (первое из самых длинных).",
+          "starter": "def word_stats(text):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                "Кот и кот и пёс"
+              ],
+              "expected": {
+                "words": 5,
+                "unique": 3,
+                "longest": "Кот"
+              }
+            },
+            {
+              "args": [
+                ""
+              ],
+              "expected": {
+                "words": 0,
+                "unique": 0,
+                "longest": ""
+              }
+            },
+            {
+              "args": [
+                "раз два три четыре"
+              ],
+              "expected": {
+                "words": 4,
+                "unique": 4,
+                "longest": "четыре"
+              },
+              "hidden": true
+            }
+          ],
+          "solution": "def word_stats(text):\n    words = text.split()\n    return {\n        'words': len(words),\n        'unique': len({w.lower() for w in words}),\n        'longest': max(words, key=len) if words else '',\n    }\n",
+          "explanation": "Функция объединяет всё пройденное: строки, множества, словари."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Итоговый проект «Журнал оценок». Прочитайте n, затем n строк «имя оценка» (у ученика может быть несколько оценок). Выведите учеников по убыванию среднего балла (при равенстве — по алфавиту) в формате «имя средний», средний — с двумя знаками после запятой.",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "4\nАня 5\nБорис 4\nАня 4\nВера 5\n",
+              "stdout": "Вера 5.00\nАня 4.50\nБорис 4.00"
+            },
+            {
+              "stdin": "3\nОля 3\nЯна 3\nИра 5\n",
+              "stdout": "Ира 5.00\nОля 3.00\nЯна 3.00",
+              "hidden": true
+            },
+            {
+              "stdin": "1\nПётр 2\n",
+              "stdout": "Пётр 2.00",
+              "hidden": true
+            }
+          ],
+          "solution": "grades = {}\nfor _ in range(int(input())):\n    name, mark = input().split()\n    grades.setdefault(name, []).append(int(mark))\nresult = sorted(grades.items(), key=lambda item: (-sum(item[1]) / len(item[1]), item[0]))\nfor name, marks in result:\n    print(f'{name} {sum(marks) / len(marks):.2f}')",
+          "explanation": "Словарь списков собирает оценки, sorted с ключом-кортежем задаёт сортировку по двум признакам."
+        }
+      ]
+    }
+  ]
+}

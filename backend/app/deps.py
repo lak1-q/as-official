@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .models import User
-from .security import decode_token
+from .security import decode_token, password_stamp
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -13,9 +13,10 @@ def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: Session = Depends(get_db),
 ) -> User:
-    user_id = decode_token(credentials.credentials) if credentials else None
-    user = db.get(User, user_id) if user_id else None
-    if user is None:
+    claims = decode_token(credentials.credentials) if credentials else None
+    user = db.get(User, claims[0]) if claims else None
+    # Токен, выданный до смены пароля, больше не действует.
+    if user is None or claims[1] != password_stamp(user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Нужно войти в аккаунт")
     return user
 

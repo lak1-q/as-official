@@ -27,6 +27,27 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-asutp-learn@localhost}
+      RUNNER_URL: http://runner:8080
+    networks: [default, sandbox]
+
+  # Запуск кода учеников. Изолирован: своя сеть без выхода в интернет и без доступа к базе,
+  # непривилегированный пользователь, корень только для чтения, лимиты памяти, CPU и процессов.
+  runner:
+    build: ./backend
+    command: ["python", "-m", "app.sandbox_server"]
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    environment:
+      RUNNER_PARALLEL: "4"
+      HOME: /tmp
+    networks: [sandbox]
 
   frontend:
     build: ./frontend
@@ -37,3 +58,8 @@ services:
 
 volumes:
   dbdata:
+
+networks:
+  # Внутренняя сеть backend ↔ runner: без выхода наружу.
+  sandbox:
+    internal: true

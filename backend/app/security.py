@@ -27,14 +27,22 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
-def create_token(user_id: int) -> str:
+def password_stamp(password_hash: str) -> str:
+    """Отпечаток текущего пароля для токена: после смены пароля старые токены перестают действовать.
+    Хеш уже солёный, а отпечаток — лишь его короткая свёртка, поэтому о пароле он ничего не раскрывает."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def create_token(user_id: int, password_hash: str) -> str:
     expires = datetime.now(timezone.utc) + timedelta(days=settings.token_ttl_days)
-    return jwt.encode({"sub": str(user_id), "exp": expires}, settings.secret_key, algorithm="HS256")
+    claims = {"sub": str(user_id), "pwd": password_stamp(password_hash), "exp": expires}
+    return jwt.encode(claims, settings.secret_key, algorithm="HS256")
 
 
-def decode_token(token: str) -> int | None:
+def decode_token(token: str) -> tuple[int, str] | None:
+    """Возвращает (id пользователя, отпечаток пароля) или None, если токен недействителен."""
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
-        return int(payload["sub"])
+        return int(payload["sub"]), str(payload["pwd"])
     except (jwt.PyJWTError, KeyError, ValueError):
         return None
