@@ -8,15 +8,18 @@ from ..db import get_db
 from ..deps import get_current_user
 from ..models import ExerciseResult, Lesson, LessonAttempt, Section, User
 from ..services import activity_days, lesson_states, today_stats, user_streak, user_today
+from .learning import require_course
 
 router = APIRouter(prefix="/api", tags=["progress"])
 
 
-@router.get("/progress")
-def progress(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+@router.get("/courses/{course_id}/progress")
+def progress(course_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Прогресс в курсе. XP, серия и дневная цель общие для всех курсов; уроки и точность — по этому курсу."""
+    course = require_course(db, course_id)
     days = activity_days(db, user.id)
     today = user_today(user)
-    states = lesson_states(db, user.id)
+    states = lesson_states(db, user.id, course.id)
 
     last_days = []
     for offset in range(6, -1, -1):
@@ -39,7 +42,7 @@ def progress(user: User = Depends(get_current_user), db: Session = Depends(get_d
             (LessonAttempt.lesson_id == Lesson.id) & (LessonAttempt.user_id == user.id),
         )
         .outerjoin(ExerciseResult, ExerciseResult.attempt_id == LessonAttempt.id)
-        .where(Lesson.status == "published")
+        .where(Section.course_id == course.id, Lesson.status == "published")
         .group_by(Section.id, Section.number, Section.title)
         .order_by(Section.number)
     )
@@ -58,6 +61,7 @@ def progress(user: User = Depends(get_current_user), db: Session = Depends(get_d
         )
 
     return {
+        "course": {"id": course.id, "title": course.title},
         "total_xp": sum(row.xp for row in days.values()),
         "streak": user_streak(db, user),
         "lessons_completed": sum(1 for s in states.values() if s == "completed"),

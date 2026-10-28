@@ -7,3 +7,6 @@ __pycache__/
 .env
 frontend/e2e/shots/
 docs/
+frontend/src/routeTree.gen.ts
+node_modules/.tmp/
+frontend/.tanstack/

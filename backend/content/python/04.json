@@ -1,0 +1,183 @@
+{
+  "number": 4,
+  "title": "Циклы",
+  "lessons": [
+    {
+      "number": 1,
+      "title": "Цикл while",
+      "exercises": [
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "i = 1\nwhile i <= 3:\n    print(i)\n    i += 1",
+          "output": "1\n2\n3",
+          "explanation": "Цикл повторяется, пока условие истинно. i += 1 — то же, что i = i + 1."
+        },
+        {
+          "type": "choice",
+          "prompt": "Что произойдёт, если в цикле while забыть изменять переменную из условия?",
+          "options": [
+            "Цикл станет бесконечным",
+            "Цикл не выполнится ни разу",
+            "Python сам увеличит переменную",
+            "Будет синтаксическая ошибка"
+          ],
+          "correct": 0,
+          "explanation": "Условие никогда не станет ложным. В песочнице такую программу остановит ограничение по времени."
+        },
+        {
+          "type": "fill",
+          "prompt": "Складывайте введённые числа, пока не введут 0, затем выведите сумму.",
+          "code": "total = 0\nn = int(input())\nwhile n ___ 0:\n    total ___ n\n    n = int(input())\nprint(total)",
+          "blanks": [
+            [
+              "!="
+            ],
+            [
+              "+="
+            ]
+          ],
+          "explanation": "!= — «не равно», total += n добавляет n к сумме."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте число n и выведите обратный отсчёт от n до 1 (каждое число на новой строке), затем «Старт!».",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "3\n",
+              "stdout": "3\n2\n1\nСтарт!"
+            },
+            {
+              "stdin": "1\n",
+              "stdout": "1\nСтарт!",
+              "hidden": true
+            },
+            {
+              "stdin": "5\n",
+              "stdout": "5\n4\n3\n2\n1\nСтарт!",
+              "hidden": true
+            }
+          ],
+          "solution": "n = int(input())\nwhile n > 0:\n    print(n)\n    n -= 1\nprint(\"Старт!\")",
+          "explanation": "Уменьшаем n на каждом шаге, пока оно больше нуля."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте натуральное число и выведите сумму его цифр.",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "123\n",
+              "stdout": "6"
+            },
+            {
+              "stdin": "9\n",
+              "stdout": "9"
+            },
+            {
+              "stdin": "10001\n",
+              "stdout": "2",
+              "hidden": true
+            },
+            {
+              "stdin": "987654321\n",
+              "stdout": "45",
+              "hidden": true
+            }
+          ],
+          "solution": "n = int(input())\ns = 0\nwhile n > 0:\n    s += n % 10\n    n //= 10\nprint(s)",
+          "explanation": "% 10 даёт последнюю цифру, // 10 отбрасывает её."
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Цикл for и range",
+      "exercises": [
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "for i in range(2, 10, 3):\n    print(i)",
+          "output": "2\n5\n8",
+          "explanation": "range(начало, конец, шаг): конец не включается."
+        },
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа с break?",
+          "code": "for i in range(5):\n    if i == 3:\n        break\n    print(i, end=\" \")",
+          "output": "0 1 2 ",
+          "explanation": "break сразу завершает цикл. Пробел в конце вывода при проверке не важен."
+        },
+        {
+          "type": "choice",
+          "prompt": "Сколько раз выполнится тело цикла for i in range(10)?",
+          "options": [
+            "10",
+            "9",
+            "11",
+            "Зависит от i"
+          ],
+          "correct": 0,
+          "explanation": "range(10) — числа от 0 до 9, их десять."
+        },
+        {
+          "type": "fill",
+          "prompt": "Выведите только нечётные числа от 1 до 9.",
+          "code": "for i in range(1, 10):\n    if i % 2 == 0:\n        ___\n    print(i)",
+          "blanks": [
+            [
+              "continue"
+            ]
+          ],
+          "explanation": "continue пропускает остаток тела и переходит к следующей итерации."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте n и выведите таблицу умножения на n от 1 до 10 в формате «n x i = результат».",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "7\n",
+              "stdout": "7 x 1 = 7\n7 x 2 = 14\n7 x 3 = 21\n7 x 4 = 28\n7 x 5 = 35\n7 x 6 = 42\n7 x 7 = 49\n7 x 8 = 56\n7 x 9 = 63\n7 x 10 = 70"
+            },
+            {
+              "stdin": "2\n",
+              "stdout": "2 x 1 = 2\n2 x 2 = 4\n2 x 3 = 6\n2 x 4 = 8\n2 x 5 = 10\n2 x 6 = 12\n2 x 7 = 14\n2 x 8 = 16\n2 x 9 = 18\n2 x 10 = 20",
+              "hidden": true
+            }
+          ],
+          "solution": "n = int(input())\nfor i in range(1, 11):\n    print(f\"{n} x {i} = {n * i}\")",
+          "explanation": "range(1, 11) даёт числа от 1 до 10."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Прочитайте n и выведите n-е число Фибоначчи (F1 = 1, F2 = 1, каждое следующее — сумма двух предыдущих).",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "1\n",
+              "stdout": "1"
+            },
+            {
+              "stdin": "7\n",
+              "stdout": "13",
+              "hidden": true
+            },
+            {
+              "stdin": "30\n",
+              "stdout": "832040",
+              "hidden": true
+            }
+          ],
+          "solution": "n = int(input())\na, b = 1, 1\nfor _ in range(n - 1):\n    a, b = b, a + b\nprint(a)",
+          "explanation": "a, b = b, a + b — одновременное присваивание: обе правые части вычисляются до записи."
+        }
+      ]
+    }
+  ]
+}

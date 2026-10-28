@@ -1,11 +1,11 @@
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.models import DailyActivity, Exercise, Lesson, User
+from app.models import DailyActivity, Exercise, ExerciseResult, Lesson, User
 from app.services import streak_from_days, user_today
 
-from .conftest import register
+from .conftest import course_id, register
 
 
 def solution(exercise: Exercise) -> dict:
@@ -17,6 +17,9 @@ def solution(exercise: Exercise) -> dict:
         "ordering": lambda: {"order": a["order"]},
         "build_scheme": lambda: {"slots": a["slots"]},
         "find_error": lambda: {"target": a["target"]},
+        "code": lambda: {"code": a["solution"]},
+        "predict": lambda: {"output": a["output"]},
+        "fill": lambda: {"blanks": [variants[0] for variants in a["blanks"]]},
     }[exercise.type]()
 
 
@@ -52,7 +55,7 @@ def test_auth_flow(client):
     ok = client.post("/api/auth/login", json={"email": "User@Example.com", "password": "password123"})
     assert ok.status_code == 200 and ok.json()["token"]
 
-    assert client.get("/api/course").status_code == 401
+    assert client.get("/api/courses/1").status_code == 401
     assert client.post("/api/auth/register", json={"email": "x@example.com", "password": "short"}).status_code == 422
     assert client.post("/api/auth/register", json={"email": "y@example.com", "password": "password123", "daily_goal_minutes": 7}).status_code == 422
 
@@ -71,7 +74,7 @@ def test_settings(client):
 
 def test_course_unlocks_sequentially(client, db):
     headers = register(client)
-    course = client.get("/api/course", headers=headers).json()
+    course = client.get(f"/api/courses/{course_id(client, headers)}", headers=headers).json()
     lessons = [l for s in course["sections"] for l in s["lessons"]]
     assert len(lessons) == 18
     assert [l["state"] for l in lessons] == ["available"] + ["locked"] * 17
@@ -83,7 +86,7 @@ def test_course_unlocks_sequentially(client, db):
     done = client.post(f"/api/attempts/{attempt}/complete", headers=headers).json()
     assert done["xp"] == 15 and done["perfect"] is True and done["streak"] == 1
 
-    course = client.get("/api/course", headers=headers).json()
+    course = client.get(f"/api/courses/{course_id(client, headers)}", headers=headers).json()
     states = [l["state"] for s in course["sections"] for l in s["lessons"]]
     assert states[:3] == ["completed", "available", "locked"]
     assert course["lessons_completed"] == 1
@@ -143,7 +146,7 @@ def test_progress_and_streak(client, db):
     attempt, _ = play_lesson(client, headers, db, lessons[0].id)
     client.post(f"/api/attempts/{attempt}/complete", headers=headers)
 
-    progress = client.get("/api/progress", headers=headers).json()
+    progress = client.get(f"/api/courses/{course_id(client, headers)}/progress", headers=headers).json()
     assert progress["total_xp"] == 15 and progress["streak"] == 1
     assert progress["lessons_completed"] == 1 and progress["lessons_total"] == 18
     assert progress["today"]["xp"] == 15
@@ -170,7 +173,7 @@ def test_daily_goal(client, db):
     user = db.scalar(select(User))
     db.add(DailyActivity(user_id=user.id, day=user_today(user), xp=0, minutes=0))
     db.commit()
-    today = client.get("/api/course", headers=headers).json()["today"]
+    today = client.get(f"/api/courses/{course_id(client, headers)}", headers=headers).json()["today"]
     assert today["goal_minutes"] == 5 and today["goal_reached"] is False
 
 
@@ -185,10 +188,12 @@ def test_admin_is_protected(client):
 def test_admin_edits_content_and_versions(client, db):
     admin = register(client, "admin@example.com")  # e-mail совпадает с ADMIN_EMAIL
     content = client.get("/api/admin/content", headers=admin).json()
-    assert len(content["sections"]) == 6
+    asutp = content["courses"][0]["id"]
+    assert len(content["courses"][0]["sections"]) == 6
 
-    section = client.post("/api/admin/sections", headers=admin, json={"number": 7, "title": "Новый раздел"}).json()
-    assert client.post("/api/admin/sections", headers=admin, json={"number": 7, "title": "Дубль"}).status_code == 409
+    sections_url = f"/api/admin/courses/{asutp}/sections"
+    section = client.post(sections_url, headers=admin, json={"number": 7, "title": "Новый раздел"}).json()
+    assert client.post(sections_url, headers=admin, json={"number": 7, "title": "Дубль"}).status_code == 409
     lesson = client.post(f"/api/admin/sections/{section['id']}/lessons", headers=admin, json={"number": 1, "title": "Новый урок"}).json()
     assert lesson["status"] == "draft"
 
@@ -216,7 +221,7 @@ def test_admin_edits_content_and_versions(client, db):
 
     # у пользователя новый урок появляется в конце пути
     user = register(client)
-    last = [l for s in client.get("/api/course", headers=user).json()["sections"] for l in s["lessons"]][-1]
+    last = [l for s in client.get(f"/api/courses/{course_id(client, user)}", headers=user).json()["sections"] for l in s["lessons"]][-1]
     assert last["id"] == lesson["id"] and last["state"] == "locked"
 
 
@@ -230,20 +235,25 @@ def test_deleting_exercise_keeps_history(client, db):
     ex = db.scalar(select(Exercise).where(Exercise.lesson_id == lesson.id))
     assert client.delete(f"/api/admin/exercises/{ex.id}", headers=admin).status_code == 204
 
-    progress = client.get("/api/progress", headers=user).json()
+    progress = client.get(f"/api/courses/{course_id(client, user)}/progress", headers=user).json()
     assert progress["accuracy_by_section"][0]["answered"] >= 8  # история ответов сохранилась
 
 
 def test_admin_import_export_roundtrip(client, db):
     admin = register(client, "admin@example.com")
     exported = client.get("/api/admin/export", headers=admin).json()
-    assert len(exported["sections"]) == 6
+    assert [c["slug"] for c in exported["courses"]] == ["asutp", "tau", "circuits", "python"]
+    assert len(exported["courses"][0]["sections"]) == 6
 
     stats = client.post("/api/admin/import", headers=admin, json=exported).json()
-    assert stats["lessons"] == 18
+    assert stats["courses"] == 4 and stats["lessons"] == 18 + 12 + 9 + 20
 
+    # файл только с разделами: без курса не принимается, с курсом — проверяется содержимое
     broken = {"sections": [{"number": 9, "title": "X", "lessons": [{"number": 1, "title": "Y", "exercises": [{"type": "choice", "prompt": "?", "options": ["a"], "correct": 0}]}]}]}
     r = client.post("/api/admin/import", headers=admin, json=broken)
+    assert r.status_code == 422 and "курс" in r.json()["detail"]
+    asutp = client.get("/api/admin/content", headers=admin).json()["courses"][0]["id"]
+    r = client.post(f"/api/admin/import?course_id={asutp}", headers=admin, json=broken)
     assert r.status_code == 422 and "Раздел 9, урок 1, задание 1" in r.json()["detail"]
 
 
@@ -261,3 +271,67 @@ def test_admin_metrics(client, db):
     assert m["avg_streak"] == 1.0
     assert m["retention_d1"]["cohort"] == 0  # пользователь зарегистрирован только что
     assert len(m["exercises"]) >= 8
+
+
+def test_admin_previews_and_checks_any_exercise(client, db):
+    admin = register(client, "admin@example.com")
+    exercise = db.scalar(select(Exercise).where(Exercise.type == "choice").order_by(Exercise.id))
+
+    preview = client.get(f"/api/admin/exercises/{exercise.id}/preview", headers=admin).json()
+    assert preview["type"] == "choice"
+    assert sorted(preview["payload"]["options"]) == sorted(exercise.payload["options"])
+    assert "correct" not in preview["payload"]  # условие — как у ученика
+    right = solution(exercise)
+    assert preview["correct_answer"] == right["choice"]
+
+    ok = client.post(f"/api/admin/exercises/{exercise.id}/check", headers=admin, json={"answer": right}).json()
+    assert ok["correct"] is True and ok["explanation"] == exercise.explanation
+    bad = client.post(f"/api/admin/exercises/{exercise.id}/check", headers=admin, json={"answer": {"choice": "нет такого"}}).json()
+    assert bad["correct"] is False
+
+    # просмотр не создаёт попыток и не попадает в статистику
+    assert db.scalar(select(func.count(ExerciseResult.id))) == 0
+    assert client.get("/api/admin/exercises/999999/preview", headers=admin).status_code == 404
+
+    user = register(client)
+    assert client.get(f"/api/admin/exercises/{exercise.id}/preview", headers=user).status_code == 403
+    assert client.post(f"/api/admin/exercises/{exercise.id}/check", headers=user, json={"answer": right}).status_code == 403
+
+
+def test_admin_lists_all_course_exercises(client, db):
+    admin = register(client, "admin@example.com")
+    asutp = client.get("/api/admin/content", headers=admin).json()["courses"][0]
+    items = client.get(f"/api/admin/courses/{asutp['id']}/exercises", headers=admin).json()
+    assert len(items) == 149
+    # порядок пути курса: раздел → урок → позиция
+    keys = [(i["section"]["number"], i["lesson"]["number"], i["position"]) for i in items]
+    assert keys == sorted(keys)
+    assert all(i["prompt"] and i["type"] for i in items)
+    assert client.get("/api/admin/courses/9999/exercises", headers=admin).status_code == 404
+    assert client.get(f"/api/admin/courses/{asutp['id']}/exercises", headers=register(client)).status_code == 403
+
+
+def test_change_password(client):
+    old = register(client, course=None)
+    login = client.post("/api/auth/login", json={"email": "user@example.com", "password": "password123"})
+    other_session = {"Authorization": f"Bearer {login.json()['token']}"}  # вход с другого устройства
+    url = "/api/me/password"
+
+    wrong = client.post(url, headers=old, json={"current_password": "не тот", "new_password": "newpassword1"})
+    assert wrong.status_code == 400 and "текущий" in wrong.json()["detail"]
+    assert client.post(url, headers=old, json={"current_password": "password123", "new_password": "short"}).status_code == 422
+    assert client.post(url, headers=old, json={"current_password": "password123", "new_password": "password123"}).status_code == 422
+    assert client.post(url, json={"current_password": "password123", "new_password": "newpassword1"}).status_code == 401
+
+    ok = client.post(url, headers=old, json={"current_password": "password123", "new_password": "newpassword1"})
+    assert ok.status_code == 200
+    fresh = {"Authorization": f"Bearer {ok.json()['token']}"}
+
+    # текущая вкладка продолжает работать с новым токеном, все прежние сессии завершены
+    assert client.get("/api/me", headers=fresh).status_code == 200
+    assert client.get("/api/me", headers=old).status_code == 401
+    assert client.get("/api/me", headers=other_session).status_code == 401
+
+    # вход — только с новым паролем
+    assert client.post("/api/auth/login", json={"email": "user@example.com", "password": "password123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "user@example.com", "password": "newpassword1"}).status_code == 200

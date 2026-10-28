@@ -1,10 +1,17 @@
+/// <reference types="vitest/config" />
+import { fileURLToPath, URL } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
   plugins: [
+    // Плагин роутера должен идти до react(): он генерирует routeTree и делит маршруты на чанки.
+    tanstackRouter({ target: "react", autoCodeSplitting: true }),
     react(),
+    tailwindcss(),
     VitePWA({
       registerType: "autoUpdate",
       manifest: {
@@ -12,7 +19,7 @@ export default defineConfig({
         short_name: "АСУТП",
         description: "Короткие интерактивные уроки по основам АСУТП",
         lang: "ru",
-        theme_color: "#58cc02",
+        theme_color: "#8e44ec",
         background_color: "#ffffff",
         display: "standalone",
         start_url: "/",
@@ -28,9 +35,16 @@ export default defineConfig({
       },
     }),
   ],
+  resolve: {
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+  },
   server: {
     port: 5173,
     proxy: { "/api": "http://localhost:8000" },
   },
-  test: { environment: "node" },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
+  },
 });

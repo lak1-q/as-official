@@ -26,5 +26,9 @@ class Settings(BaseSettings):
     smtp_from: str = "asutp-learn@localhost"
     reminders_enabled: bool = True
 
+    # Сервис запуска кода (контейнер runner). Пусто — код запускается локально, без изоляции контейнера:
+    # годится только для разработки и тестов.
+    runner_url: str | None = None
+
 
 settings = Settings()

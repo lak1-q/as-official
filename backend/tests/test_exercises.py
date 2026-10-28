@@ -106,3 +106,30 @@ def test_unknown_type_and_missing_prompt():
         validate_exercise("nope", {"prompt": "x"}, {})
     with pytest.raises(ExerciseError):
         validate_exercise("choice", {"options": ["a", "b"]}, {"correct": 0})
+
+
+def test_circuit_scheme_with_rails_and_polarity():
+    circuit = {
+        "rails": ["+5 В", "0 В"],
+        "rung": ["lim", "ind"],
+        "slots": {"lim": "Ограничение тока", "ind": "Индикатор"},
+        "elements": [
+            {"id": "r", "symbol": "resistor", "label": "Резистор"},
+            {"id": "led", "symbol": "led", "label": "Светодиод (анод слева)"},
+            {"id": "led_r", "symbol": "led_rev", "label": "Светодиод (анод справа)"},
+        ],
+    }
+    ex = author("build_scheme", answer={"lim": "r", "ind": "led"}, **circuit)
+    public = public_payload(ex["type"], ex["payload"])
+    assert public["rails"] == ["+5 В", "0 В"]  # подписи шин доходят до клиента
+    assert check_answer(ex["type"], ex["payload"], ex["answer"], {"slots": {"lim": "r", "ind": "led"}})
+    # светодиод той же формы, но развёрнутый, — ошибка
+    assert not check_answer(ex["type"], ex["payload"], ex["answer"], {"slots": {"lim": "r", "ind": "led_r"}})
+    assert "Светодиод (анод слева)" in correct_text(ex["type"], ex["payload"], ex["answer"])
+
+    for bad_rails in (["+5 В"], ["+5 В", ""], ["+5 В", "очень длинная подпись"], "+5 В"):
+        with pytest.raises(ExerciseError, match="rails"):
+            author("build_scheme", answer={"lim": "r", "ind": "led"}, **{**circuit, "rails": bad_rails})
+    with pytest.raises(ExerciseError, match="символ"):
+        author("build_scheme", answer={"lim": "r", "ind": "led"},
+               **{**circuit, "elements": [*circuit["elements"], {"id": "q", "symbol": "transistor", "label": "Транзистор"}]})

@@ -3,20 +3,30 @@
 Формат в базе (JSONB):
   payload — условие; answer — правильный ответ (никогда не отдаётся клиенту до ответа).
 
-Пять типов (раздел 6 MVP):
+Типы заданий:
   choice        — выбор ответа
   matching      — сопоставление пар
   ordering      — расстановка по порядку
-  build_scheme  — сборка лестничной схемы
+  build_scheme  — сборка схемы: лестничной (релейная логика) или электрической цепи между шинами питания
   find_error    — поиск ошибки (в списке строк или в схеме)
+  code          — написать программу или функцию; проверяется тестами в песочнице (code_grading)
+  predict       — предсказать, что напечатает фрагмент кода
+  fill          — вписать пропущенные части кода (пропуск — «___»)
 
 Авторский формат (контент-файлы) короче; `from_author` приводит его к формату базы.
 """
 import random
 from typing import Any
 
-EXERCISE_TYPES = ("choice", "matching", "ordering", "build_scheme", "find_error")
-SYMBOLS = ("no", "nc", "coil", "lamp")
+EXERCISE_TYPES = ("choice", "matching", "ordering", "build_scheme", "find_error", "code", "predict", "fill")
+BLANK = "___"
+# Символы элементов. «_rev» — тот же прибор, развёрнутый анодом вправо (к шине 0 В).
+SYMBOLS = (
+    "no", "nc", "coil", "lamp",
+    "resistor", "capacitor", "inductor", "fuse", "switch",
+    "diode", "diode_rev", "led", "led_rev",
+)
+SCHEME_KEYS = ("rung", "slots", "elements", "filled", "rails")
 
 
 class ExerciseError(ValueError):
@@ -72,6 +82,12 @@ def _validate_scheme(scheme: dict, *, filled_allowed: bool = True) -> list[str]:
         _require(el["symbol"] in SYMBOLS, f"elements: символ должен быть из {SYMBOLS}")
         element_ids.append(el["id"])
     _require(len(set(element_ids)) == len(element_ids), "elements: id должны быть уникальными")
+    rails = scheme.get("rails")
+    if rails is not None:
+        _require(
+            isinstance(rails, list) and len(rails) == 2 and all(isinstance(r, str) and 0 < len(r.strip()) <= 12 for r in rails),
+            "rails: две короткие подписи шин, например [\"+5 В\", \"0 В\"]",
+        )
     filled = scheme.get("filled", {})
     _require(isinstance(filled, dict), "filled: нужен объект слот → элемент")
     _require(filled_allowed or not filled, "filled здесь не поддерживается")
@@ -139,6 +155,40 @@ def validate_exercise(type_: str, payload: dict, answer: dict) -> None:
             _require(set(slot_ids) == set(filled), "find_error: схема должна быть заполнена целиком (filled)")
             _require(target in slot_ids, "answer.target: нет такого слота")
 
+    elif type_ == "code":
+        mode = payload.get("mode")
+        _require(mode in ("function", "io"), "mode: function (функция) или io (ввод-вывод)")
+        if mode == "function":
+            _require(isinstance(payload.get("function"), str) and payload["function"].isidentifier(),
+                     "function: имя проверяемой функции")
+        _require(isinstance(payload.get("starter", ""), str), "starter: стартовый код — строка")
+        tests = answer.get("tests")
+        _require(isinstance(tests, list) and tests, "answer.tests: нужен хотя бы один тест")
+        for test in tests:
+            _require(isinstance(test, dict), "tests: каждый тест — объект")
+            if mode == "function":
+                _require(isinstance(test.get("args"), list) or isinstance(test.get("check"), str),
+                         "тест функции: args (аргументы вызова) или check (фрагмент кода)")
+                _require(("expected" in test) != ("raises" in test), "тест функции: expected или raises (одно из двух)")
+            else:
+                _require(isinstance(test.get("stdin", ""), str) and isinstance(test.get("stdout"), str),
+                         "тест программы: {stdin, stdout}")
+        _require(any(not t.get("hidden") for t in tests), "tests: хотя бы один тест должен быть открытым (пример)")
+        _require(isinstance(answer.get("solution"), str) and answer["solution"].strip(), "answer.solution: эталонное решение")
+
+    elif type_ == "predict":
+        _require(isinstance(payload.get("code"), str) and payload["code"].strip(), "code: фрагмент программы")
+        _require(isinstance(answer.get("output"), str), "answer.output: ожидаемый вывод")
+
+    elif type_ == "fill":
+        code = payload.get("code")
+        _require(isinstance(code, str) and BLANK in code, f"code: шаблон с пропусками {BLANK}")
+        blanks = answer.get("blanks")
+        _require(isinstance(blanks, list) and len(blanks) == code.count(BLANK), "answer.blanks: варианты для каждого пропуска")
+        for variants in blanks:
+            _require(isinstance(variants, list) and variants and all(isinstance(v, str) and v.strip() for v in variants),
+                     "answer.blanks: для пропуска — список допустимых вариантов")
+
 
 # ---------------------------------------------------------------- авторский формат → база
 
@@ -164,7 +214,7 @@ def from_author(item: dict) -> dict:
         payload = {"prompt": prompt, "items": item.get("items")}
         answer = {"order": item.get("items")}
     elif type_ == "build_scheme":
-        payload = {"prompt": prompt, **{k: item[k] for k in ("rung", "slots", "elements", "filled") if k in item}}
+        payload = {"prompt": prompt, **{k: item[k] for k in SCHEME_KEYS if k in item}}
         answer = {"slots": item.get("answer")}
     elif type_ == "find_error":
         if "items" in item:
@@ -172,8 +222,23 @@ def from_author(item: dict) -> dict:
             payload = {"prompt": prompt, "items": [{"id": f"i{i}", "text": t} for i, t in enumerate(lines)]}
             answer = {"target": f"i{item.get('error')}"}
         else:
-            payload = {"prompt": prompt, **{k: item[k] for k in ("rung", "slots", "elements", "filled") if k in item}}
+            payload = {"prompt": prompt, **{k: item[k] for k in SCHEME_KEYS if k in item}}
             answer = {"target": item.get("error")}
+    elif type_ == "code":
+        mode = item.get("mode", "function")
+        tests = item.get("tests") or []
+        payload = {"prompt": prompt, "mode": mode, "starter": item.get("starter", "")}
+        if mode == "function":
+            payload["function"] = item.get("function")
+        # Открытые тесты — примеры в условии; все тесты и эталон остаются на сервере.
+        payload["examples"] = [{k: v for k, v in t.items() if k != "hidden"} for t in tests if not t.get("hidden")]
+        answer = {"tests": tests, "solution": item.get("solution")}
+    elif type_ == "predict":
+        payload = {"prompt": prompt, "code": item.get("code")}
+        answer = {"output": item.get("output")}
+    elif type_ == "fill":
+        payload = {"prompt": prompt, "code": item.get("code")}
+        answer = {"blanks": [b if isinstance(b, list) else [b] for b in item.get("blanks") or []]}
     else:
         raise ExerciseError(f"неизвестный тип задания: {type_}")
     validate_exercise(type_, payload, answer)
@@ -222,7 +287,23 @@ def check_answer(type_: str, payload: dict, answer: dict, submitted: dict) -> bo
         return submitted.get("slots") == answer["slots"]
     if type_ == "find_error":
         return submitted.get("target") == answer["target"]
+    if type_ == "predict":
+        from .code_grading import normalize_output
+
+        given = submitted.get("output")
+        return isinstance(given, str) and normalize_output(given) == normalize_output(answer["output"])
+    if type_ == "fill":
+        given = submitted.get("blanks")
+        if not isinstance(given, list) or len(given) != len(answer["blanks"]):
+            return False
+        return all(isinstance(g, str) and _squash(g) in {_squash(v) for v in variants} for g, variants in zip(given, answer["blanks"]))
+    # code проверяется тестами в песочнице: см. code_grading.grade
     return False
+
+
+def _squash(text: str) -> str:
+    """Пробелы в пропуске не важны: «x+1» и «x + 1» — один ответ."""
+    return "".join(text.split())
 
 
 def correct_text(type_: str, payload: dict, answer: dict) -> str:
@@ -240,4 +321,10 @@ def correct_text(type_: str, payload: dict, answer: dict) -> str:
         if "items" in payload:
             return next(it["text"] for it in payload["items"] if it["id"] == answer["target"])
         return payload.get("slots", {}).get(answer["target"], answer["target"])
+    if type_ == "code":
+        return answer["solution"]
+    if type_ == "predict":
+        return answer["output"]
+    if type_ == "fill":
+        return "; ".join(variants[0] for variants in answer["blanks"])
     return ""

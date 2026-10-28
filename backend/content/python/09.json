@@ -1,0 +1,178 @@
+{
+  "number": 9,
+  "title": "Ошибки и исключения",
+  "lessons": [
+    {
+      "number": 1,
+      "title": "Читаем ошибки",
+      "exercises": [
+        {
+          "type": "matching",
+          "prompt": "Сопоставьте исключение и его причину.",
+          "pairs": [
+            [
+              "ZeroDivisionError",
+              "Деление на ноль"
+            ],
+            [
+              "NameError",
+              "Неизвестное имя переменной"
+            ],
+            [
+              "TypeError",
+              "Операция над неподходящими типами"
+            ],
+            [
+              "IndexError",
+              "Индекс за границей списка"
+            ]
+          ],
+          "explanation": "Название исключения — первая подсказка, что пошло не так."
+        },
+        {
+          "type": "choice",
+          "prompt": "Где в трассировке (traceback) искать место и причину ошибки?",
+          "options": [
+            "В конце: последние строки показывают строку кода и тип ошибки",
+            "В самой первой строке",
+            "Трассировка не показывает строку",
+            "Всегда в третьей строке"
+          ],
+          "correct": 0,
+          "explanation": "Трассировку читают снизу вверх: последняя строка — тип и сообщение, над ней — где это случилось."
+        },
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "try:\n    print(int(\"12a\"))\nexcept ValueError:\n    print(\"не число\")",
+          "output": "не число",
+          "explanation": "int() не может разобрать «12a» и выбрасывает ValueError — его перехватывает except."
+        },
+        {
+          "type": "fill",
+          "prompt": "Исправьте ошибку типов: склейте строку и число.",
+          "code": "age = 20\nprint(\"Мне \" + ___(age) + \" лет\")",
+          "blanks": [
+            [
+              "str"
+            ]
+          ],
+          "explanation": "Строку нельзя сложить с числом — число нужно превратить в строку. Альтернатива — f-строка."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Программа должна выводить среднее двух чисел, но в ней ошибка. Исправьте её.",
+          "starter": "a = int(input())\nb = int(input())\nprint(a + b / 2)\n",
+          "tests": [
+            {
+              "stdin": "2\n4\n",
+              "stdout": "3.0"
+            },
+            {
+              "stdin": "1\n2\n",
+              "stdout": "1.5",
+              "hidden": true
+            },
+            {
+              "stdin": "-3\n3\n",
+              "stdout": "0.0",
+              "hidden": true
+            }
+          ],
+          "solution": "a = int(input())\nb = int(input())\nprint((a + b) / 2)",
+          "explanation": "Деление выполняется раньше сложения, поэтому сумму нужно взять в скобки."
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "try/except и raise",
+      "exercises": [
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "def safe_div(a, b):\n    try:\n        return a / b\n    except ZeroDivisionError:\n        return None\n\nprint(safe_div(6, 3), safe_div(1, 0))",
+          "output": "2.0 None",
+          "explanation": "Ошибка перехвачена, функция вернула None вместо падения программы."
+        },
+        {
+          "type": "predict",
+          "prompt": "В каком порядке сработают блоки?",
+          "code": "try:\n    x = [1, 2][5]\nexcept IndexError:\n    print(\"A\")\nelse:\n    print(\"B\")\nfinally:\n    print(\"C\")",
+          "output": "A\nC",
+          "explanation": "else выполняется, только если ошибки не было; finally — всегда."
+        },
+        {
+          "type": "choice",
+          "prompt": "Когда выполняется блок finally?",
+          "options": [
+            "Всегда: и при ошибке, и без неё",
+            "Только если была ошибка",
+            "Только если ошибки не было",
+            "Никогда, если внутри есть return"
+          ],
+          "correct": 0,
+          "explanation": "В finally освобождают ресурсы: закрывают файлы и соединения."
+        },
+        {
+          "type": "code",
+          "mode": "io",
+          "prompt": "Читайте строки, пока не введут «стоп». Если строка — целое число, прибавляйте его к сумме, иначе пропускайте. Выведите сумму.",
+          "starter": "",
+          "tests": [
+            {
+              "stdin": "1\n2\nабв\n3\nстоп\n",
+              "stdout": "6"
+            },
+            {
+              "stdin": "стоп\n",
+              "stdout": "0",
+              "hidden": true
+            },
+            {
+              "stdin": "10\n-4\n1.5\nстоп\n",
+              "stdout": "6",
+              "hidden": true
+            }
+          ],
+          "solution": "total = 0\nwhile True:\n    line = input()\n    if line == 'стоп':\n        break\n    try:\n        total += int(line)\n    except ValueError:\n        pass\nprint(total)",
+          "explanation": "try/except ValueError отделяет числа от остальных строк."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "parse_age",
+          "prompt": "Напишите функцию parse_age(text): вернуть возраст целым числом; если это не число или возраст вне 0–150 — выбросить ValueError.",
+          "starter": "def parse_age(text):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                "42"
+              ],
+              "expected": 42
+            },
+            {
+              "check": "parse_age('abc')",
+              "raises": "ValueError"
+            },
+            {
+              "args": [
+                "0"
+              ],
+              "expected": 0,
+              "hidden": true
+            },
+            {
+              "check": "parse_age('200')",
+              "raises": "ValueError",
+              "hidden": true
+            }
+          ],
+          "solution": "def parse_age(text):\n    age = int(text)\n    if not 0 <= age <= 150:\n        raise ValueError('возраст вне диапазона')\n    return age\n",
+          "explanation": "int() сам выбрасывает ValueError для нечисел, а диапазон проверяем вручную и выбрасываем ошибку raise."
+        }
+      ]
+    }
+  ]
+}

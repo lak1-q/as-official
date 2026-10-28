@@ -1,41 +1,43 @@
 """Команды управления:
 
-  python -m app.cli seed [--force]            загрузить курс из backend/content/*.json
+  python -m app.cli seed [--force]            загрузить курсы из backend/content/<курс>/
   python -m app.cli create-admin EMAIL PASS   создать или повысить администратора
 """
 import argparse
-import json
 import sys
 from pathlib import Path
 
 from sqlalchemy import func, select
 
 from .db import SessionLocal, init_db
-from .importer import ContentError, import_content
-from .models import Section, User
+from .importer import ContentError, import_content, read_content_dir
+from .models import Course, User
 from .security import hash_password
 
 CONTENT_DIR = Path(__file__).resolve().parent.parent / "content"
 
 
 def seed(force: bool) -> int:
+    """Загружает курсы из файлов. Без --force — только те, которых ещё нет в базе
+    (правки, сделанные в админке, не затираются); с --force — обновляет все."""
     init_db()
     with SessionLocal() as db:
-        if db.scalar(select(func.count(Section.id))) and not force:
-            print("Курс уже загружен. Для обновления из файлов используйте --force.")
-            return 0
-        sections = []
-        for path in sorted(CONTENT_DIR.glob("*.json")):
-            sections.append(json.loads(path.read_text(encoding="utf-8")))
-        if not sections:
-            print(f"Нет файлов контента в {CONTENT_DIR}")
+        content = read_content_dir(CONTENT_DIR)
+        if not content["courses"]:
+            print(f"Нет курсов в {CONTENT_DIR} (нужна папка с course.json)")
             return 1
+        if not force:
+            existing = set(db.scalars(select(Course.slug)).all())
+            content["courses"] = [c for c in content["courses"] if c["slug"] not in existing]
+            if not content["courses"]:
+                print("Все курсы уже загружены. Для обновления из файлов используйте --force.")
+                return 0
         try:
-            stats = import_content(db, sections)
+            stats = import_content(db, content)
         except ContentError as exc:
             print(f"Ошибка в контенте: {exc}")
             return 1
-        print(f"Загружено: разделов {stats['sections']}, уроков {stats['lessons']}, заданий {stats['exercises']}")
+        print(f"Загружено: курсов {stats['courses']}, разделов {stats['sections']}, уроков {stats['lessons']}, заданий {stats['exercises']}")
     return 0
 
 

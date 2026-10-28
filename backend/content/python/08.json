@@ -1,0 +1,366 @@
+{
+  "number": 8,
+  "title": "Функции",
+  "lessons": [
+    {
+      "number": 1,
+      "title": "Объявление и возврат",
+      "exercises": [
+        {
+          "type": "choice",
+          "prompt": "Что вернёт функция без оператора return?",
+          "options": [
+            "None",
+            "0",
+            "Пустую строку",
+            "Ошибку"
+          ],
+          "correct": 0,
+          "explanation": "Функция без return (или с пустым return) возвращает None."
+        },
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "def f(x):\n    return x * 2\n\nprint(f(3) + f(4))",
+          "output": "14",
+          "explanation": "Вызов функции подставляет её результат в выражение: 6 + 8."
+        },
+        {
+          "type": "fill",
+          "prompt": "Допишите функцию, возвращающую сумму двух чисел.",
+          "code": "___ add(a, b):\n    ___ a + b",
+          "blanks": [
+            [
+              "def"
+            ],
+            [
+              "return"
+            ]
+          ],
+          "explanation": "def объявляет функцию, return возвращает результат."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "is_even",
+          "prompt": "Напишите функцию is_even(n): True для чётного n, False для нечётного.",
+          "starter": "def is_even(n):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                4
+              ],
+              "expected": true
+            },
+            {
+              "args": [
+                7
+              ],
+              "expected": false
+            },
+            {
+              "args": [
+                0
+              ],
+              "expected": true,
+              "hidden": true
+            },
+            {
+              "args": [
+                -3
+              ],
+              "expected": false,
+              "hidden": true
+            }
+          ],
+          "solution": "def is_even(n):\n    return n % 2 == 0\n",
+          "explanation": "Сравнение само по себе — значение True или False, его можно сразу вернуть."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "max_of_three",
+          "prompt": "Напишите функцию max_of_three(a, b, c), которая возвращает наибольшее из трёх чисел, не используя max.",
+          "starter": "def max_of_three(a, b, c):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                1,
+                5,
+                3
+              ],
+              "expected": 5
+            },
+            {
+              "args": [
+                9,
+                2,
+                4
+              ],
+              "expected": 9
+            },
+            {
+              "args": [
+                -1,
+                -5,
+                -3
+              ],
+              "expected": -1,
+              "hidden": true
+            },
+            {
+              "args": [
+                7,
+                7,
+                7
+              ],
+              "expected": 7,
+              "hidden": true
+            }
+          ],
+          "solution": "def max_of_three(a, b, c):\n    best = a\n    if b > best:\n        best = b\n    if c > best:\n        best = c\n    return best\n",
+          "explanation": "Запоминаем лучшее значение и обновляем его при сравнении."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "count_vowels",
+          "prompt": "Напишите функцию count_vowels(s): сколько в строке гласных русских букв (а, е, ё, и, о, у, ы, э, ю, я) без учёта регистра.",
+          "starter": "def count_vowels(s):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                "Привет"
+              ],
+              "expected": 2
+            },
+            {
+              "args": [
+                "ОБЛАКО"
+              ],
+              "expected": 3
+            },
+            {
+              "args": [
+                "xyz"
+              ],
+              "expected": 0,
+              "hidden": true
+            },
+            {
+              "args": [
+                "Ёлка и Юла"
+              ],
+              "expected": 5,
+              "hidden": true
+            }
+          ],
+          "solution": "def count_vowels(s):\n    return sum(1 for ch in s.lower() if ch in 'аеёиоуыэюя')\n",
+          "explanation": "lower() убирает разницу регистров, in проверяет принадлежность строке."
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Параметры, области видимости, рекурсия",
+      "exercises": [
+        {
+          "type": "predict",
+          "prompt": "Что напечатает программа?",
+          "code": "def greet(name, greeting=\"Привет\"):\n    return f\"{greeting}, {name}!\"\n\nprint(greet(\"Аня\"))\nprint(greet(\"Боб\", \"Здравствуй\"))",
+          "output": "Привет, Аня!\nЗдравствуй, Боб!",
+          "explanation": "Параметр со значением по умолчанию можно не передавать."
+        },
+        {
+          "type": "predict",
+          "prompt": "Какое значение x увидит программа после вызова функции?",
+          "code": "x = 10\n\ndef change():\n    x = 20\n    return x\n\nprint(change(), x)",
+          "output": "20 10",
+          "explanation": "Присваивание внутри функции создаёт локальную переменную — глобальная x не меняется."
+        },
+        {
+          "type": "choice",
+          "prompt": "Что обязательно должно быть в рекурсивной функции?",
+          "options": [
+            "Базовый случай, при котором рекурсия останавливается",
+            "Цикл while",
+            "Глобальная переменная",
+            "Не меньше двух параметров"
+          ],
+          "correct": 0,
+          "explanation": "Без базового случая функция вызывает себя бесконечно и падает с RecursionError."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "factorial",
+          "prompt": "Напишите рекурсивную функцию factorial(n): n! = 1·2·…·n, 0! = 1.",
+          "starter": "def factorial(n):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                0
+              ],
+              "expected": 1
+            },
+            {
+              "args": [
+                5
+              ],
+              "expected": 120
+            },
+            {
+              "args": [
+                10
+              ],
+              "expected": 3628800,
+              "hidden": true
+            },
+            {
+              "args": [
+                1
+              ],
+              "expected": 1,
+              "hidden": true
+            }
+          ],
+          "solution": "def factorial(n):\n    if n == 0:\n        return 1\n    return n * factorial(n - 1)\n",
+          "explanation": "Базовый случай — n = 0, шаг — n · (n − 1)!."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "average",
+          "prompt": "Напишите функцию average(numbers): среднее арифметическое списка, округлённое до 2 знаков; для пустого списка — 0.",
+          "starter": "def average(numbers):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                [
+                  1,
+                  2,
+                  3,
+                  4
+                ]
+              ],
+              "expected": 2.5
+            },
+            {
+              "args": [
+                []
+              ],
+              "expected": 0
+            },
+            {
+              "args": [
+                [
+                  1,
+                  2
+                ]
+              ],
+              "expected": 1.5,
+              "hidden": true
+            },
+            {
+              "args": [
+                [
+                  10,
+                  0,
+                  5
+                ]
+              ],
+              "expected": 5.0,
+              "hidden": true
+            },
+            {
+              "args": [
+                [
+                  1,
+                  1,
+                  2
+                ]
+              ],
+              "expected": 1.33,
+              "hidden": true
+            }
+          ],
+          "solution": "def average(numbers):\n    if not numbers:\n        return 0\n    return round(sum(numbers) / len(numbers), 2)\n",
+          "explanation": "Пустой список — особый случай: делить на len([]) = 0 нельзя."
+        },
+        {
+          "type": "code",
+          "mode": "function",
+          "function": "flatten",
+          "prompt": "Напишите функцию flatten(lst), которая превращает вложенный список любой глубины в плоский.",
+          "starter": "def flatten(lst):\n    pass\n",
+          "tests": [
+            {
+              "args": [
+                [
+                  1,
+                  [
+                    2,
+                    [
+                      3,
+                      4
+                    ]
+                  ],
+                  5
+                ]
+              ],
+              "expected": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            {
+              "args": [
+                []
+              ],
+              "expected": []
+            },
+            {
+              "args": [
+                [
+                  [
+                    [
+                      [
+                        1
+                      ]
+                    ]
+                  ],
+                  2
+                ]
+              ],
+              "expected": [
+                1,
+                2
+              ],
+              "hidden": true
+            },
+            {
+              "args": [
+                [
+                  1,
+                  2,
+                  3
+                ]
+              ],
+              "expected": [
+                1,
+                2,
+                3
+              ],
+              "hidden": true
+            }
+          ],
+          "solution": "def flatten(lst):\n    result = []\n    for x in lst:\n        if isinstance(x, list):\n            result.extend(flatten(x))\n        else:\n            result.append(x)\n    return result\n",
+          "explanation": "Вложенный список обрабатываем той же функцией — это и есть рекурсия."
+        }
+      ]
+    }
+  ]
+}

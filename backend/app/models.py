@@ -1,6 +1,6 @@
 """Модель данных из раздела 10 MVP.
 
-Контент (Section, Lesson, Exercise) живёт в базе. Условие и правильный ответ задания хранятся
+Контент (Course, Section, Lesson, Exercise) живёт в базе. Условие и правильный ответ задания хранятся
 в полях JSONB, потому что у разных типов заданий разная структура.
 """
 from datetime import date, datetime, timezone
@@ -31,15 +31,37 @@ class User(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     last_reminder_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Курс, который пользователь сейчас проходит (выбирается после входа).
+    current_course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class Course(Base):
+    __tablename__ = "courses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)  # постоянный ключ для импорта
+    number: Mapped[int] = mapped_column(Integer, unique=True)  # порядок в списке курсов
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | published | archived
+
+    sections: Mapped[list["Section"]] = relationship(
+        back_populates="course", order_by="Section.number", cascade="all, delete-orphan"
+    )
 
 
 class Section(Base):
     __tablename__ = "sections"
+    __table_args__ = (UniqueConstraint("course_id", "number", name="sections_course_id_number_key"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    number: Mapped[int] = mapped_column(Integer, unique=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(200))
 
+    course: Mapped[Course] = relationship(back_populates="sections")
     lessons: Mapped[list["Lesson"]] = relationship(
         back_populates="section", order_by="Lesson.number", cascade="all, delete-orphan"
     )
