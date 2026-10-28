@@ -1,6 +1,6 @@
 import { type QueryClient, useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { api, tokenStore } from "./api";
-import { coursesQuery, meQuery } from "./queries";
+import { coursesQuery, meQuery, summaryQuery } from "./queries";
 import type { User } from "./types";
 
 type AuthResponse = { token: string; user: User };
@@ -52,6 +52,8 @@ export function useUpdateUser() {
     ) => api<User>("/me", { method: "PATCH", body: patch }),
     onSuccess: (user, patch) => {
       queryClient.setQueryData(meQuery.queryKey, user);
+      // Цель на день показывается на главной.
+      if (patch.daily_goal_minutes !== undefined) queryClient.removeQueries({ queryKey: summaryQuery.queryKey });
       // Сменился последний открытый курс — отметка «текущий» в списке курсов устарела.
       if (patch.current_course_id !== undefined) queryClient.removeQueries({ queryKey: coursesQuery.queryKey });
     },

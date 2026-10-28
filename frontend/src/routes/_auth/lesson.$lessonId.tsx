@@ -97,7 +97,7 @@ function LessonPage() {
       setQueue([]);
       setPhase("done");
       // Путь и прогресс сейчас не на экране: убираем их из кэша, чтобы при возврате загрузить заново.
-      for (const key of [["course"], ["progress"], coursesQuery.queryKey]) queryClient.removeQueries({ queryKey: key });
+      for (const key of [["course"], ["progress"], ["summary"], ["leaderboard"], coursesQuery.queryKey]) queryClient.removeQueries({ queryKey: key });
     },
     onError: (e) => {
       setError(errorText(e, "Не удалось завершить урок"));

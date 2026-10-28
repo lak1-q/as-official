@@ -110,15 +110,16 @@ async function register(browser, email, viewport = { width: 390, height: 844 }) 
   await page.getByRole("button", { name: "Начать обучение" }).click();
   // Повторный запуск: если пользователь уже есть (например, админ), входим вместо регистрации.
   const outcome = await Promise.race([
-    page.waitForSelector(T("courses")).then(() => "ok"),
+    page.waitForSelector(T("home")).then(() => "ok"),
     page.getByRole("alert").waitFor().then(() => "exists"),
   ]);
   if (outcome === "exists") {
     await page.getByRole("tab", { name: "Вход" }).click();
     await page.getByRole("button", { name: "Войти" }).click();
-    await page.waitForSelector(T("courses"));
+    await page.waitForSelector(T("home"));
   }
-  // После входа — выбор курса.
+  // После входа — главная; курс выбираем через меню «Курсы».
+  await page.getByRole("link", { name: /Курсы/ }).click();
   await chooseCourse(page, COURSE);
   return { context, page };
 }
@@ -199,6 +200,18 @@ try {
   check((await page.getByTestId("streak").innerText()).includes("1"), "серия дней = 1");
   await page.screenshot({ path: join(SHOTS, "04-path-done.png"), fullPage: true });
 
+  // Главная: открывается по надписи «Приложение», в меню её нет.
+  check((await mainNav.getByRole("link", { name: /Главная/ }).count()) === 0, "«Главной» нет в меню");
+  await page.getByTestId("brand").filter({ visible: true }).click();
+  await page.waitForSelector(T("home"));
+  check((await page.getByTestId("home-streak").innerText()) === "1", "на главной видна серия дней");
+  check((await page.getByTestId("home-continue").innerText()).includes("18/18"), "на главной — последний курс и прогресс");
+  const myRow = await page.getByTestId("leaderboard-me").innerText();
+  check(myRow.includes("Вы") && myRow.includes("270 XP"), `в таблице лидеров видно моё место и очки (${myRow.replace(/\s+/g, " ")})`);
+  await page.screenshot({ path: join(SHOTS, "04-home.png"), fullPage: true });
+  await page.getByTestId("home-continue").getByRole("link", { name: /Продолжить/ }).click();
+  await page.waitForSelector(T("path"));
+
   await page.getByRole("link", { name: /Прогресс/ }).click();
   await page.waitForSelector(T("stat-card"));
   check(/\/courses\/\d+\/progress$/.test(new URL(page.url()).pathname), "прогресс — вкладка курса /courses/<id>/progress");
@@ -267,7 +280,7 @@ try {
   const regular = await register(browser, `plain${stamp}@example.com`);
   check((await regular.page.getByRole("link", { name: /Админка/ }).count()) === 0, "обычному пользователю админка не показывается");
   await regular.page.goto(`${BASE}/admin`);
-  await regular.page.waitForSelector(T("path"));
+  await regular.page.waitForSelector(T("home"));
   check(!regular.page.url().includes("/admin"), "переход на /admin перенаправляет обычного пользователя");
   await regular.context.close();
 
@@ -371,6 +384,23 @@ try {
   await runOutput.waitFor({ timeout: 15000 });
   check((await runOutput.innerText()).includes("5050"), "песочница выполняет код на сервере");
   await pp.screenshot({ path: join(SHOTS, "13-playground.png"), fullPage: true });
+
+  // ПЛК: примеры ST (текст) и LD (схема) компилируются и симулируются на сервере.
+  await playground.getByRole("tab", { name: /ПЛК/ }).click();
+  const plc = pp.getByTestId("plc-workbench");
+  const plcColumn = async (name) => {
+    const table = plc.getByTestId("trace-table");
+    await table.waitFor({ timeout: 20000 });
+    const index = (await table.locator("th").allInnerTexts()).indexOf(name);
+    return table.locator(`tbody tr td:nth-child(${index + 1})`).allInnerTexts();
+  };
+  await plc.getByRole("tab", { name: "ST", exact: true }).click();
+  await plc.getByRole("button", { name: "Запустить симуляцию" }).click();
+  check((await plcColumn("Parts")).at(-1) === "2", "ST: конвейер насчитал 2 детали за 12 циклов");
+  await plc.getByRole("tab", { name: "LD", exact: true }).click();
+  await plc.getByRole("button", { name: "Запустить симуляцию" }).click();
+  check((await plcColumn("Lamp")).join(" ").startsWith("FALSE FALSE FALSE TRUE"), "LD: лампа загорается через 200 мс после пуска");
+  await pp.screenshot({ path: join(SHOTS, "13-plc-ld.png"), fullPage: true });
 
   // Первый урок курса Python целиком через интерфейс.
   await pp.getByRole("link", { name: /Курсы/ }).click();

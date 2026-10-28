@@ -13,7 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import sandbox
 
 MAX_PARALLEL = int(os.environ.get("RUNNER_PARALLEL", "4"))
-MAX_BODY = 200_000
+MAX_BODY = 400_000
+# Файл может быть скомпилированной программой ПЛК со средой выполнения — он больше кода ученика.
+FILE_LIMIT = 120_000
 _slots = threading.BoundedSemaphore(MAX_PARALLEL)
 
 
@@ -27,7 +29,7 @@ def validate(data: object) -> tuple[dict[str, str], str, str]:
     for name, text in files.items():
         if not (isinstance(name, str) and name.endswith(".py") and name.replace(".py", "").isidentifier()):
             raise ValueError(f"Недопустимое имя файла: {name!r}")
-        if not isinstance(text, str) or len(text) > sandbox.CODE_LIMIT * 2:
+        if not isinstance(text, str) or len(text) > FILE_LIMIT:
             raise ValueError("Слишком длинный код")
     if entry not in files:
         raise ValueError("entry должен быть одним из files")

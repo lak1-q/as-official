@@ -335,3 +335,16 @@ def test_change_password(client):
     # вход — только с новым паролем
     assert client.post("/api/auth/login", json={"email": "user@example.com", "password": "password123"}).status_code == 401
     assert client.post("/api/auth/login", json={"email": "user@example.com", "password": "newpassword1"}).status_code == 200
+
+
+def test_summary_counts_all_courses(client, db):
+    headers = register(client)
+    empty = client.get("/api/summary", headers=headers).json()
+    assert empty["total_xp"] == 0 and empty["streak"] == 0 and empty["today"]["goal_minutes"] == 10
+
+    lesson = client.get(f"/api/courses/{course_id(client, headers)}", headers=headers).json()["current_lesson_id"]
+    attempt, _ = play_lesson(client, headers, db, lesson)
+    client.post(f"/api/attempts/{attempt}/complete", headers=headers)
+    done = client.get("/api/summary", headers=headers).json()
+    assert done["total_xp"] == 15 and done["streak"] == 1 and done["today"]["xp"] == 15
+    assert client.get("/api/summary").status_code == 401

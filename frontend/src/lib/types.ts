@@ -145,6 +145,13 @@ export type CompleteResult = {
   today: Today;
 };
 
+/** Общая статистика для главной: по всем курсам. */
+export type Summary = { total_xp: number; streak: number; today: Today };
+
+/** Строка таблицы лидеров: имя скрыто маской, me — текущий пользователь. */
+export type LeaderboardRow = { place: number; name: string; xp: number; me: boolean };
+export type Leaderboard = { top: LeaderboardRow[]; me: LeaderboardRow; total: number };
+
 export type Progress = {
   course: { id: number; title: string };
   total_xp: number;

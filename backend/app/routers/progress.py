@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user
-from ..models import ExerciseResult, Lesson, LessonAttempt, Section, User
+from ..models import DailyActivity, ExerciseResult, Lesson, LessonAttempt, Section, User
 from ..services import activity_days, lesson_states, today_stats, user_streak, user_today
 from .learning import require_course
 
@@ -69,4 +69,51 @@ def progress(course_id: int, user: User = Depends(get_current_user), db: Session
         "today": today_stats(db, user),
         "last_days": last_days,
         "accuracy_by_section": accuracy,
+    }
+
+
+@router.get("/summary")
+def summary(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Общая статистика для главной страницы: XP, серия и дневная цель — по всем курсам."""
+    return {
+        "total_xp": sum(row.xp for row in activity_days(db, user.id).values()),
+        "streak": user_streak(db, user),
+        "today": today_stats(db, user),
+    }
+
+
+LEADERBOARD_SIZE = 10
+
+
+def public_name(email: str) -> str:
+    """Чужие адреса не показываем: только первые буквы имени ящика."""
+    local = email.split("@")[0]
+    return f"{local[:2]}***"
+
+
+@router.get("/leaderboard")
+def leaderboard(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Таблица лидеров по очкам (XP за всё время): первые места и место текущего пользователя.
+
+    При равенстве очков место общее (1, 2, 2, 4). В топ попадают только те, у кого есть очки.
+    """
+    xp = func.coalesce(func.sum(DailyActivity.xp), 0)
+    rows = db.execute(
+        select(User.id, User.email, xp.label("xp"))
+        .outerjoin(DailyActivity, DailyActivity.user_id == User.id)
+        .group_by(User.id, User.email)
+        .order_by(xp.desc(), User.id)
+    ).all()
+
+    ranked, place, previous = [], 0, None
+    for index, row in enumerate(rows):
+        if row.xp != previous:
+            place, previous = index + 1, row.xp
+        ranked.append({"place": place, "name": public_name(row.email), "xp": int(row.xp), "me": row.id == user.id})
+
+    me = next(r for r in ranked if r["me"])
+    return {
+        "top": [r for r in ranked if r["xp"] > 0][:LEADERBOARD_SIZE],
+        "me": me,
+        "total": len(ranked),
     }

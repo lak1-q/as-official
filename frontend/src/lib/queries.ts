@@ -1,7 +1,7 @@
 /** Запросы к серверу для TanStack Query: ключи и загрузчики в одном месте. */
 import { queryOptions } from "@tanstack/react-query";
 import { api, ApiError, tokenStore } from "./api";
-import type { AdminCourse, AdminCourseExercise, AdminLessonFull, Course, CourseSummary, Metrics, Progress, User } from "./types";
+import type { AdminCourse, AdminCourseExercise, AdminLessonFull, Course, CourseSummary, Leaderboard, Metrics, Progress, Summary, User } from "./types";
 
 /** Текущий пользователь или null, если не вошли (нет токена или он больше не действует). */
 export const meQuery = queryOptions({
@@ -16,6 +16,16 @@ export const meQuery = queryOptions({
     }
   },
   staleTime: Infinity,
+});
+
+export const summaryQuery = queryOptions({
+  queryKey: ["summary"],
+  queryFn: () => api<Summary>("/summary"),
+});
+
+export const leaderboardQuery = queryOptions({
+  queryKey: ["leaderboard"],
+  queryFn: () => api<Leaderboard>("/leaderboard"),
 });
 
 export const coursesQuery = queryOptions({

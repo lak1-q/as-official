@@ -16,10 +16,9 @@ import { meQuery } from "@/lib/queries";
 
 /**
  * Куда вести после входа: на запрошенную страницу (только свою, чтобы ссылкой нельзя было увести
- * на чужой сайт), иначе — на выбор курса.
+ * на чужой сайт), иначе — на главную.
  */
-const afterLogin = (value: unknown) =>
-  typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && value !== "/" ? value : "/courses";
+const afterLogin = (value: unknown) => (typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : "/");
 
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
