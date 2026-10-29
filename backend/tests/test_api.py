@@ -242,11 +242,13 @@ def test_deleting_exercise_keeps_history(client, db):
 def test_admin_import_export_roundtrip(client, db):
     admin = register(client, "admin@example.com")
     exported = client.get("/api/admin/export", headers=admin).json()
-    assert [c["slug"] for c in exported["courses"]] == ["asutp", "tau", "circuits", "python"]
+    # выгрузка — резервная копия всего контента, включая экзаменационные курсы (раздел «Экзамены»)
+    assert [c["slug"] for c in exported["courses"]] == ["asutp", "tau", "circuits", "python", "exam-tau"]
     assert len(exported["courses"][0]["sections"]) == 6
+    assert exported["courses"][-1]["kind"] == "exam"
 
     stats = client.post("/api/admin/import", headers=admin, json=exported).json()
-    assert stats["courses"] == 4 and stats["lessons"] == 18 + 12 + 9 + 20
+    assert stats["courses"] == 5 and stats["lessons"] == 18 + 12 + 9 + 20 + 34
 
     # файл только с разделами: без курса не принимается, с курсом — проверяется содержимое
     broken = {"sections": [{"number": 9, "title": "X", "lessons": [{"number": 1, "title": "Y", "exercises": [{"type": "choice", "prompt": "?", "options": ["a"], "correct": 0}]}]}]}

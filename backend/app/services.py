@@ -75,13 +75,15 @@ def add_activity(db: Session, user: User, xp: int, minutes: float) -> None:
 
 # ---------------------------------------------------------------- путь курса
 
-def published_courses(db: Session) -> list[Course]:
-    return list(db.scalars(select(Course).where(Course.status == "published").order_by(Course.number)).all())
+def published_courses(db: Session, kind: str = "course") -> list[Course]:
+    """Опубликованные курсы одного вида: обычные (course) или экзаменационные (exam)."""
+    stmt = select(Course).where(Course.status == "published", Course.kind == kind).order_by(Course.number)
+    return list(db.scalars(stmt).all())
 
 
-def published_course(db: Session, course_id: int) -> Course | None:
+def published_course(db: Session, course_id: int, kind: str = "course") -> Course | None:
     course = db.get(Course, course_id)
-    return course if course is not None and course.status == "published" else None
+    return course if course is not None and course.status == "published" and course.kind == kind else None
 
 
 def published_lessons(db: Session, course_id: int) -> list[Lesson]:

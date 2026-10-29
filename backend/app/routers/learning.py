@@ -123,6 +123,9 @@ def start_lesson(lesson_id: int, user: User = Depends(get_current_user), db: Ses
     lesson = db.get(Lesson, lesson_id)
     if lesson is None or lesson.status != "published" or lesson.section.course.status != "published":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Урок не найден")
+    # Тесты экзаменационных курсов проходятся без сердец через /api/exams (routers/exams.py).
+    if lesson.section.course.kind != "course":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Урок не найден")
     if lesson_states(db, user.id, lesson.section.course_id).get(lesson.id) == "locked":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Сначала пройдите предыдущие уроки")
     if not lesson.exercises:

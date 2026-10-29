@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .db import init_db
 from .reminders import reminder_loop
-from .routers import admin, auth, learning, plc, progress
+from .routers import admin, auth, exams, learning, plc, progress
 
 
 @asynccontextmanager
@@ -31,6 +31,7 @@ app.include_router(auth.router)
 app.include_router(learning.router)
 app.include_router(progress.router)
 app.include_router(plc.router)
+app.include_router(exams.router)
 app.include_router(admin.router)
 
 

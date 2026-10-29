@@ -46,6 +46,8 @@ class Course(Base):
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | published | archived
+    # course — обычный курс; exam — курс тестов для подготовки к экзамену (раздел «Экзамены», routers/exams.py)
+    kind: Mapped[str] = mapped_column(String(16), default="course", server_default="course")
 
     sections: Mapped[list["Section"]] = relationship(
         back_populates="course", order_by="Section.number", cascade="all, delete-orphan"

@@ -17,7 +17,8 @@ COURSES = {
 
 
 def test_courses_match_scope(seeded):
-    courses = {c.slug: c for c in seeded.scalars(select(Course).order_by(Course.number)).all()}
+    # Экзаменационные курсы (kind=exam) проверяются в test_exams.py.
+    courses = {c.slug: c for c in seeded.scalars(select(Course).where(Course.kind == "course").order_by(Course.number)).all()}
     assert list(courses) == list(COURSES)
     for slug, (section_count, lesson_count, exercise_range) in COURSES.items():
         course = courses[slug]
