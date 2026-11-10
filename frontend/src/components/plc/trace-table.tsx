@@ -3,7 +3,7 @@ import { cn } from "cn";
 type Cell = string | number | boolean;
 
 /** Таблица симуляции: строки — циклы, столбцы — переменные. BOOL — цветом, изменения — жирным. */
-export function TraceTable({ columns, rows }: { columns: string[]; rows: Cell[][] }) {
+export function TraceTable({ columns, rows, selectedRow, onSelectRow }: { columns: string[]; rows: Cell[][]; selectedRow?: number; onSelectRow?: (row: number) => void }) {
   if (!rows.length) return <p className="text-sm text-muted-foreground">Нет данных: программа не выполнила ни одного цикла.</p>;
   return (
     <div className="max-h-[28rem] overflow-auto rounded-xl border" data-testid="trace-table">
@@ -19,7 +19,7 @@ export function TraceTable({ columns, rows }: { columns: string[]; rows: Cell[][
         </thead>
         <tbody>
           {rows.map((row, r) => (
-            <tr key={r} className="odd:bg-background even:bg-muted/30">
+            <tr key={r} className="odd:bg-background even:bg-muted/30" aria-selected={selectedRow === undefined ? undefined : selectedRow === r} tabIndex={onSelectRow ? 0 : undefined} onClick={() => onSelectRow?.(r)} onKeyDown={(event) => { if (onSelectRow && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onSelectRow(r); } }}>
               {row.map((cell, c) => {
                 const changed = r > 0 && c > 1 && rows[r - 1][c] !== cell;
                 return (

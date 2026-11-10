@@ -104,6 +104,7 @@ def generate_il(gen, block, scope: dict, indent: int) -> None:
     for index, (op, negate, cond, deferred, operand, line) in enumerate(instructions):
         emit(f"if _pc == {index}:", body, line)
         inner = body + 1
+        emit("rt.tick()", inner, line)
         guard = {"": None, "C": "_cr", "CN": "not _cr"}[cond]
         if guard:
             emit(f"if {guard}:", inner, line)

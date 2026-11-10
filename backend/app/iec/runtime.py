@@ -5,12 +5,131 @@
 Время — миллисекунды от начала симуляции; его выставляет обвязка перед каждым циклом (NOW_MS).
 """
 import math
+import copy
+import re
+import struct
 
 NOW_MS = 0
+OPERATIONS_LEFT = 100_000
 
 
 class IecError(Exception):
     """Ошибка выполнения программы ПЛК (деление на ноль, выход за границы массива…)."""
+
+
+class BudgetExceeded(IecError):
+    pass
+
+
+def tick():
+    global OPERATIONS_LEFT
+    OPERATIONS_LEFT -= 1
+    if OPERATIONS_LEFT < 0:
+        raise BudgetExceeded("Программа выполнялась слишком долго: превышен лимит операций за цикл")
+
+
+def enum_value(value, allowed):
+    if value not in allowed:
+        raise IecError("Значение отсутствует в перечислении")
+    return value
+
+
+def copy_value(value):
+    return copy.deepcopy(value)
+
+
+class Cell:
+    def __init__(self, value):
+        self.value = value
+
+
+class Ref:
+    def __init__(self, container, key, attribute=True):
+        self.container, self.key, self.attribute = container, key, attribute
+
+    @property
+    def value(self):
+        return getattr(self.container, self.key) if self.attribute else self.container[self.key]
+
+    @value.setter
+    def value(self, value):
+        if self.attribute:
+            setattr(self.container, self.key, value)
+        else:
+            self.container[self.key] = value
+
+
+def address_parts(address, type_name):
+    match = re.fullmatch(r"%([IQM])([XBWDL]?)(\d+)(?:\.(\d+))?", address.upper())
+    if not match:
+        raise IecError("Неверный адрес образа памяти")
+    area, width, offset, bit = match.groups()
+    inferred = {"BOOL": "X", "SINT": "B", "USINT": "B", "BYTE": "B", "INT": "W", "UINT": "W", "WORD": "W", "DINT": "D", "UDINT": "D", "DWORD": "D", "REAL": "D", "LINT": "L", "ULINT": "L", "LWORD": "L", "LREAL": "L"}
+    if type_name not in inferred:
+        raise IecError("AT поддерживает только BOOL, целые и вещественные типы")
+    width = width or inferred[type_name]
+    if width != inferred[type_name]:
+        raise IecError("Размер адреса AT не соответствует типу переменной")
+    if width == "X" and bit is None:
+        bit = "0"
+    if bit is not None and (width != "X" or not 0 <= int(bit) <= 7):
+        raise IecError("Бит адреса должен быть от 0 до 7 и иметь размер X")
+    if int(offset) > 1_000_000:
+        raise IecError("Адрес образа памяти слишком большой")
+    return area, width, int(offset), int(bit or 0)
+
+
+class ProcessImage:
+    """Виртуальная байтовая память I/Q/M, младший байт первым; без оборудования."""
+
+    def __init__(self):
+        self.bytes = {}
+
+    def read(self, address, type_name):
+        area, width, offset, bit = address_parts(address, type_name)
+        if width == "X":
+            return bool(self.bytes.get((area, offset), 0) & (1 << bit))
+        size = {"B": 1, "W": 2, "D": 4, "L": 8}[width]
+        raw = bytes(self.bytes.get((area, offset + i), 0) for i in range(size))
+        if type_name in ("REAL", "LREAL"):
+            return struct.unpack("<f" if type_name == "REAL" else "<d", raw)[0]
+        return wrap(int.from_bytes(raw, "little"), type_name)
+
+    def write(self, address, type_name, value):
+        area, width, offset, bit = address_parts(address, type_name)
+        if width == "X":
+            previous = self.bytes.get((area, offset), 0)
+            self.bytes[area, offset] = previous | (1 << bit) if value else previous & ~(1 << bit)
+            return
+        size = {"B": 1, "W": 2, "D": 4, "L": 8}[width]
+        raw = struct.pack("<f" if type_name == "REAL" else "<d", value) if type_name in ("REAL", "LREAL") else (int(value) % (1 << (size * 8))).to_bytes(size, "little")
+        for i, byte in enumerate(raw):
+            self.bytes[area, offset + i] = byte
+
+
+_ACTIVE_CONTEXT = None
+
+
+class ExecutionContext:
+    """One virtual PLC resource: clock, shared I/Q/M image and scan budget."""
+
+    def __init__(self, operation_limit=100_000):
+        self.image = ProcessImage()
+        self.now_ms = 0
+        self.operation_limit = operation_limit
+
+    def begin_scan(self, now_ms):
+        global NOW_MS, OPERATIONS_LEFT, _ACTIVE_CONTEXT
+        self.now_ms = NOW_MS = now_ms
+        OPERATIONS_LEFT = self.operation_limit
+        _ACTIVE_CONTEXT = self
+
+
+def current_context():
+    global _ACTIVE_CONTEXT
+    if _ACTIVE_CONTEXT is None:
+        _ACTIVE_CONTEXT = ExecutionContext()
+    return _ACTIVE_CONTEXT
 
 
 # ---------------------------------------------------------------- типы
@@ -27,7 +146,12 @@ def wrap(value, type_name):
     """Приведение значения к типу переменной при присваивании (целые — с переполнением, как в ПЛК)."""
     if type_name == "BOOL":
         return bool(value)
-    if type_name in REAL_TYPES:
+    if type_name == "REAL":
+        try:
+            return struct.unpack("<f", struct.pack("<f", float(value)))[0]
+        except (OverflowError, struct.error):
+            raise IecError("Значение вне диапазона REAL") from None
+    if type_name == "LREAL":
         return float(value)
     if type_name in INT_RANGES:
         if isinstance(value, float):
@@ -210,6 +334,56 @@ def MID(s, n, p):
     return s[p - 1:p - 1 + n]
 
 
+def _bit_args(value, count, width):
+    if not isinstance(count, int) or not 0 <= count <= 1_000_000:
+        raise IecError("Число сдвигов должно быть целым от 0 до 1000000")
+    return int(value) & ((1 << width) - 1), count
+
+
+def SHL(value, count, width=16):
+    value, count = _bit_args(value, count, width)
+    return 0 if count >= width else (value << count) & ((1 << width) - 1)
+
+
+def SHR(value, count, width=16):
+    value, count = _bit_args(value, count, width)
+    return 0 if count >= width else value >> count
+
+
+def ROL(value, count, width=16):
+    value, count = _bit_args(value, count, width)
+    count %= width
+    return ((value << count) | (value >> (width - count))) & ((1 << width) - 1)
+
+
+def ROR(value, count, width=16):
+    value, count = _bit_args(value, count, width)
+    count %= width
+    return ROL(value, (width - count) % width, width)
+
+
+def INSERT(s, text, p):
+    if not 0 <= p <= len(s):
+        raise IecError("INSERT: позиция вне строки")
+    return s[:p] + text + s[p:]
+
+
+def DELETE(s, n, p):
+    if n < 0 or not 1 <= p <= len(s) + 1:
+        raise IecError("DELETE: неверная длина или позиция")
+    return s[:p - 1] + s[p - 1 + n:]
+
+
+def REPLACE(s, text, n, p):
+    if n < 0 or not 1 <= p <= len(s) + 1:
+        raise IecError("REPLACE: неверная длина или позиция")
+    return s[:p - 1] + text + s[p - 1 + n:]
+
+
+def FIND(s, text):
+    return s.find(text) + 1
+
+
 def NOW():
     """Нестандартное расширение: время от начала симуляции (TIME), пригодится в SFC."""
     return NOW_MS
@@ -219,6 +393,24 @@ def NOW():
 
 class FunctionBlock:
     """База блоков: вызов задаёт входы (не переданные сохраняют прежние значения) и выполняет тело."""
+
+    def __getattribute__(self, name):
+        if name.startswith("v_"):
+            refs = object.__getattribute__(self, "__dict__").get("_references", {})
+            if name in refs:
+                return refs[name].value
+        return object.__getattribute__(self, name)
+
+    def __setattr__(self, name, value):
+        refs = self.__dict__.get("_references", {})
+        if isinstance(value, Ref):
+            if "_references" not in self.__dict__:
+                object.__setattr__(self, "_references", refs)
+            refs[name] = value
+        elif name in refs:
+            refs[name].value = value
+        else:
+            object.__setattr__(self, name, value)
 
     def __call__(self, **inputs):
         for name, value in inputs.items():
@@ -374,6 +566,8 @@ FB_OUTPUTS = {
 
 def format_value(value, type_name=None):
     """Значение для таблицы: TIME — как T#…, REAL — коротко."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {format_value(v)}" for k, v in value.items()) + "}"
     if isinstance(value, bool):
         return value
     if type_name == "TIME":

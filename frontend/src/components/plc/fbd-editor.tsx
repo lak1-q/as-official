@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { FB_INPUTS, FB_OUTPUTS, variableSuggestions, type FbdModel, type FbdNode } from "@/lib/plc";
 import { MiniButton, MiniInput, MiniSelect, RemoveButton, Suggestions } from "./controls";
 import { VariablesEditor } from "./variables-editor";
@@ -13,6 +13,7 @@ const OP_SYMBOL: Record<string, string> = { AND: "&", OR: "≥1", XOR: "=1", ADD
 const ARG_NAMES: Record<string, string[]> = { SEL: ["G", "IN0", "IN1"], LIMIT: ["MN", "IN", "MX"] };
 
 function defaultNode(kind: FbdNode["kind"], name = ""): FbdNode {
+  if (kind === "ref") return { kind, network: name };
   if (kind === "var") return { kind, name };
   if (kind === "const") return { kind, value: "0" };
   if (kind === "op") return { kind, op: "AND", args: [defaultNode("var", name), defaultNode("var", name)] };
@@ -35,9 +36,9 @@ function depthOf(node: FbdNode): number {
 /** Раскладка дерева справа налево: блок по центру своих входов, провода — ломаными. */
 function layout(node: FbdNode, depth: number, maxDepth: number, top: number, key: string): Laid {
   const right = (maxDepth - depth + 1) * COL;
-  if (node.kind === "var" || node.kind === "const") {
+  if (node.kind === "var" || node.kind === "const" || node.kind === "ref") {
     const y = top + ROW / 2;
-    const label = node.kind === "var" ? node.name || "?" : node.value;
+    const label = node.kind === "var" ? node.name || "?" : node.kind === "ref" ? `↗ ${node.network || "?"}` : node.value;
     return {
       height: ROW,
       outY: y,
@@ -122,9 +123,13 @@ function NodeEditor({ node, onChange, label }: { node: FbdNode; onChange: (n: Fb
           <option value="const">константа</option>
           <option value="op">блок</option>
           <option value="fb">ФБ</option>
+          <option value="ref">выход сети</option>
         </MiniSelect>
         {node.kind === "var" && (
           <MiniInput className="w-28" list="fbd-names" aria-label="Переменная" value={node.name} onChange={(e) => onChange({ ...node, name: e.target.value })} />
+        )}
+        {node.kind === "ref" && (
+          <MiniInput className="w-28" list="fbd-names" aria-label="Связанная сеть" value={node.network} onChange={(e) => onChange({ ...node, network: e.target.value })} />
         )}
         {node.kind === "const" && (
           <MiniInput className="w-24" aria-label="Константа" value={node.value} onChange={(e) => onChange({ ...node, value: e.target.value })} />
@@ -218,16 +223,18 @@ function instancesOf(node: FbdNode, out: { name: string; type: string }[]) {
   return out;
 }
 
-export function FbdEditor({ value, onChange }: { value: FbdModel; onChange: (m: FbdModel) => void }) {
+export function FbdEditor({ value, onChange, showVariables = true }: { value: FbdModel; onChange: (m: FbdModel) => void; showVariables?: boolean }) {
+  const [selected, setSelected] = useState(0);
+  const active = Math.min(selected, Math.max(0, value.networks.length - 1));
   const instances = value.networks.flatMap((n) => instancesOf(n.expr, []));
   const setNetwork = (i: number, patch: Partial<FbdModel["networks"][number]>) =>
     onChange({ ...value, networks: value.networks.map((n, j) => (j === i ? { ...n, ...patch } : n)) });
   return (
     <div className="grid gap-4" data-testid="fbd-editor">
-      <VariablesEditor value={value.variables} onChange={(variables) => onChange({ ...value, variables })} />
+      {showVariables && <VariablesEditor value={value.variables} onChange={(variables) => onChange({ ...value, variables })} />}
       <Suggestions id="fbd-names" names={variableSuggestions(value.variables, instances)} />
       {value.networks.map((network, i) => (
-        <div key={i} className="grid gap-3 rounded-xl border p-3" data-testid="fbd-network">
+        <div key={i} className="grid gap-3 rounded-xl border p-3" data-testid="fbd-network" data-selected={active === i} onClick={() => setSelected(i)}>
           <div className="flex items-center gap-2 text-sm">
             <span className="font-semibold">Сеть {i + 1}</span>
             <span className="text-muted-foreground">результат в</span>
@@ -235,11 +242,11 @@ export function FbdEditor({ value, onChange }: { value: FbdModel; onChange: (m: 
             <span className="flex-1" />
             <RemoveButton label={`Удалить сеть ${i + 1}`} onClick={() => onChange({ ...value, networks: value.networks.filter((_, j) => j !== i) })} />
           </div>
-          <FbdDiagram target={network.target} expr={network.expr} />
-          <NodeEditor node={network.expr} onChange={(expr) => setNetwork(i, { expr })} />
+          <div role="button" tabIndex={0} aria-label={`Выбрать сеть ${i + 1}`} aria-pressed={active === i} onClick={() => setSelected(i)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelected(i); } }}><FbdDiagram target={network.target} expr={network.expr} /></div>
+          {active === i && <div className="plc-fbd-properties"><div className="plc-pane-title">Свойства сети {i + 1}</div><NodeEditor node={network.expr} onChange={(expr) => setNetwork(i, { expr })} /></div>}
         </div>
       ))}
-      <MiniButton className="justify-self-start" onClick={() => onChange({ ...value, networks: [...value.networks, { target: "", expr: defaultNode("op") }] })}>
+      <MiniButton className="justify-self-start" onClick={() => { setSelected(value.networks.length); onChange({ ...value, networks: [...value.networks, { target: "", expr: defaultNode("op") }] }); }}>
         <Plus aria-hidden /> Сеть
       </MiniButton>
     </div>

@@ -22,7 +22,7 @@ const CX = 150;
 const STEP_W = 130;
 const STEP_H = 34;
 
-export function SfcDiagram({ model }: { model: SfcModel }) {
+export function SfcDiagram({ model, values }: { model: SfcModel; values?: Record<string, unknown> }) {
   const parts: ReactNode[] = [];
   const index = new Map(model.steps.map((s, i) => [s.name, i]));
   let y = 10;
@@ -36,7 +36,9 @@ export function SfcDiagram({ model }: { model: SfcModel }) {
   model.steps.forEach((step, i) => {
     const top = tops[i];
     const left = CX - STEP_W / 2;
-    parts.push(<rect key={`s${i}`} x={left} y={top} width={STEP_W} height={STEP_H} className="fill-card stroke-foreground stroke-[1.5]" />);
+    const active = values?.[`${step.name}_x`.toLowerCase()] === true;
+    parts.push(<rect key={`s${i}`} data-step-name={step.name} data-active={active} x={left} y={top} width={STEP_W} height={STEP_H} className="fill-card stroke-foreground stroke-[1.5]" />);
+    if (values) parts.push(<text key={`time${i}`} x={CX + STEP_W / 2 + 5} y={top + STEP_H + 13} className="fill-muted-foreground font-mono text-[9px]">{String(values[`${step.name}_t`.toLowerCase()] ?? "—")}</text>);
     if (step.initial) parts.push(<rect key={`si${i}`} x={left + 4} y={top + 4} width={STEP_W - 8} height={STEP_H - 8} className="fill-none stroke-foreground stroke-1" />);
     parts.push(
       <text key={`st${i}`} x={CX} y={top + STEP_H / 2 + 4} textAnchor="middle" className="fill-foreground text-[12px] font-semibold">
@@ -96,7 +98,7 @@ export function SfcDiagram({ model }: { model: SfcModel }) {
 
 // ================================================================ редактор
 
-export function SfcEditor({ value, onChange }: { value: SfcModel; onChange: (m: SfcModel) => void }) {
+export function SfcEditor({ value, onChange, showVariables = true }: { value: SfcModel; onChange: (m: SfcModel) => void; showVariables?: boolean }) {
   const stepNames = value.steps.map((s) => s.name);
   const names = [...value.variables.map((v) => v.name), ...stepNames.flatMap((n) => [`${n}_X`, `${n}_T`])];
 
@@ -117,7 +119,7 @@ export function SfcEditor({ value, onChange }: { value: SfcModel; onChange: (m: 
 
   return (
     <div className="grid gap-4" data-testid="sfc-editor">
-      <VariablesEditor value={value.variables} onChange={(variables) => onChange({ ...value, variables })} />
+      {showVariables && <VariablesEditor value={value.variables} onChange={(variables) => onChange({ ...value, variables })} />}
       <Suggestions id="sfc-names" names={names} />
       <SfcDiagram model={value} />
       <p className="text-xs text-muted-foreground">
@@ -150,7 +152,7 @@ export function SfcEditor({ value, onChange }: { value: SfcModel; onChange: (m: 
               <div key={k} className="flex flex-wrap items-start gap-1.5 pl-3">
                 <MiniSelect aria-label="Квалификатор" value={action.qualifier} onChange={(e) => setAction(i, k, { qualifier: e.target.value as SfcAction["qualifier"] })}>
                   {Object.entries(QUALIFIERS).map(([q, label]) => (
-                    <option key={q} value={q}>
+                    <option key={q} value={q} disabled={action.code !== undefined && (q === "S" || q === "R")}>
                       {label}
                     </option>
                   ))}
@@ -161,7 +163,7 @@ export function SfcEditor({ value, onChange }: { value: SfcModel; onChange: (m: 
                   onChange={(e) => setAction(i, k, e.target.value === "code" ? { code: "", var: undefined } : { code: undefined, var: "" })}
                 >
                   <option value="var">переменная</option>
-                  <option value="code">код ST</option>
+                  <option value="code" disabled={action.qualifier === "S" || action.qualifier === "R"}>код ST (N/P)</option>
                 </MiniSelect>
                 {action.code !== undefined ? (
                   <textarea

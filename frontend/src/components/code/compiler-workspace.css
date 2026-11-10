@@ -1,0 +1,175 @@
+.compiler-page {
+  min-width: 0;
+}
+
+.compiler-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 2px 4px;
+}
+
+.compiler-page-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.compiler-page-header h1 svg { color: #4856ee; }
+
+.compiler-frame {
+  --compiler-border: #dedfe5;
+  --compiler-paper: #fff;
+  --compiler-bar: #f7f7f9;
+  --compiler-muted: #626879;
+  --compiler-text: #222536;
+  --compiler-blue: #3e51ed;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: max(580px, calc(100dvh - 105px));
+  border: 1px solid var(--compiler-border);
+  border-radius: 8px;
+  color: var(--compiler-text);
+  background: var(--compiler-paper);
+  font-size: 13px;
+}
+
+.dark .compiler-frame {
+  --compiler-border: #373b4a;
+  --compiler-paper: #20232d;
+  --compiler-bar: #272b37;
+  --compiler-muted: #aeb5c7;
+  --compiler-text: #edf0fa;
+  --compiler-blue: #a3acff;
+}
+
+.compiler-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--compiler-border);
+}
+
+.compiler-language, .compiler-run {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #fff;
+}
+
+.compiler-language { background: #4051eb; }
+.compiler-run { background: #da1255; cursor: pointer; }
+.compiler-run svg { fill: currentColor; }
+.compiler-run:not(:disabled):hover { background: #bc0e49; }
+.compiler-run:disabled { opacity: .56; cursor: default; }
+.compiler-frame :focus-visible { outline: 2px solid var(--compiler-blue); outline-offset: -2px; }
+
+.compiler-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.compiler-editor, .compiler-io {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.compiler-python .compiler-io { border-left: 1px solid var(--compiler-border); }
+
+.compiler-filebar, .compiler-tabstrip {
+  display: flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  min-height: 38px;
+  border-bottom: 1px solid var(--compiler-border);
+  background: var(--compiler-bar);
+}
+
+.compiler-filebar > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border-right: 1px solid var(--compiler-border);
+  background: var(--compiler-paper);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.compiler-filebar > span svg { color: var(--compiler-blue); }
+
+.compiler-tabstrip[data-slot="tabs-list"] {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  padding: 0;
+  border-radius: 0;
+}
+
+.compiler-tabstrip > button {
+  flex: 0 0 auto;
+  height: auto;
+  padding: 7px 12px;
+  border: 0;
+  border-right: 1px solid var(--compiler-border);
+  border-radius: 0;
+  color: var(--compiler-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.compiler-tabstrip > button:is([aria-selected="true"], [data-state="active"]) {
+  background: var(--compiler-paper);
+  color: var(--compiler-text);
+  box-shadow: inset 0 2px var(--compiler-blue);
+}
+
+.compiler-tabstrip > button:disabled { opacity: .45; cursor: default; }
+.compiler-io-tabs { flex: 1; min-height: 0; gap: 0; }
+.compiler-console, .compiler-stdin { min-height: 0; padding: 14px; overflow: auto; }
+.compiler-stdin textarea { margin-top: 10px; min-height: 150px; font-family: var(--font-mono); }
+.compiler-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 9px;
+  min-height: 155px;
+  height: 100%;
+  padding: 16px;
+  color: var(--compiler-muted);
+  text-align: center;
+}
+.compiler-empty svg { opacity: .55; }
+
+.compiler-python-source { flex: 1; min-height: 0; overflow: auto; }
+.compiler-python-source [data-testid="code-editor"] { border: 0; border-radius: 0; }
+.compiler-python-source .cm-content { padding-block: 12px; }
+.compiler-python-source .cm-gutters { background: var(--compiler-paper); border-right: 0; }
+.compiler-console [data-testid="run-output"] { padding: 0; border: 0; border-radius: 0; background: none; }
+
+@media (max-width: 767px) {
+  .compiler-frame { height: auto; }
+  .compiler-grid { grid-template-columns: minmax(0, 1fr); }
+  .compiler-python .compiler-io { border-left: 0; border-top: 1px solid var(--compiler-border); }
+  .compiler-python-source { min-height: 290px; max-height: 430px; }
+  .compiler-console, .compiler-stdin { min-height: 215px; max-height: 400px; }
+}
