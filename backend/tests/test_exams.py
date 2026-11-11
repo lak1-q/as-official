@@ -4,6 +4,7 @@ import tempfile
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect, select
 
@@ -20,8 +21,8 @@ def exam_course_id(client, headers, slug="exam-tau"):
     return next(c["id"] for c in client.get("/api/exams", headers=headers).json() if c["slug"] == slug)
 
 
-def first_test(client, headers):
-    course = client.get(f"/api/exams/{exam_course_id(client, headers)}", headers=headers).json()
+def first_test(client, headers, slug="exam-tau"):
+    course = client.get(f"/api/exams/{exam_course_id(client, headers, slug)}", headers=headers).json()
     return course["sections"][0]["tests"][0]
 
 
@@ -66,18 +67,62 @@ def test_tau_exam_content_matches_exam_questions(seeded):
             assert {e.type for e in lesson.exercises} <= {"choice", "matching"}, lesson.title
 
 
+def test_networks_exam_covers_all_tickets_and_matches_generator(seeded):
+    from content_src.networks_course import SECTIONS
+    from app.cli import CONTENT_DIR
+    from app.importer import read_content_dir
+
+    course = seeded.scalar(select(Course).where(Course.slug == "exam-networks"))
+    assert course.kind == "exam" and course.status == "published"
+    assert course.title == "Сети и телекоммуникации" and course.number == 102
+    assert [len(s.lessons) for s in course.sections] == [6, 7, 6, 7, 6, 3, 5, 2, 4]
+    tickets = [l for s in course.sections[:-1] for l in s.lessons]
+    assert [int(re.match(r"Билет (\d+)\. ", l.title).group(1)) for l in tickets] == list(range(1, 43))
+    assert sum(len(l.exercises) for s in course.sections for l in s.lessons) == 276
+    for section in course.sections:
+        for lesson in section.lessons:
+            assert len(lesson.exercises) == 6 and lesson.status == "published"
+            assert [e.type for e in lesson.exercises] == ["choice"] * 5 + ["matching"]
+            for e in lesson.exercises:
+                assert e.explanation.strip()
+                if e.type == "choice":
+                    assert len(e.payload["options"]) == len(set(e.payload["options"])) == 4
+
+    raw = next(c for c in read_content_dir(CONTENT_DIR)["courses"] if c["slug"] == "exam-networks")
+    assert raw["sections"] == [s for _, s in SECTIONS], "JSON должен соответствовать исходнику контента"
+
+
+def test_networks_course_page_and_attempts_do_not_mix_subjects(client):
+    user = register(client, course=None)
+    network_id = exam_course_id(client, user, "exam-networks")
+    course = client.get(f"/api/exams/{network_id}", headers=user).json()
+    tests = [t for s in course["sections"] for t in s["tests"]]
+    assert len(tests) == 46 and course["finals"]["full"]["exercise_count"] == 276
+    assert course["finals"]["timed"]["exercise_count"] == 20
+    assert course["pass_score"] == PASS_SCORE
+    full = client.post(f"/api/exams/{network_id}/final/full/start", headers=user).json()
+    first = client.post(f"/api/exams/tests/{tests[0]['id']}/start", headers=user).json()
+    assert full["course_id"] == first["course_id"] == network_id
+    foreign = client.post(f"/api/exams/tests/{first_test(client, user)['id']}/start", headers=user).json()
+    response = client.post(f"/api/exams/attempts/{first['attempt_id']}/answer", headers=user,
+                           json={"exercise_id": foreign["exercises"][0]["id"], "answer": {"choice": "x"}})
+    assert response.status_code == 404
+
+
 def test_exam_courses_are_separate_from_regular_courses(client, db):
     user = register(client, course=None)
-    assert "exam-tau" not in [c["slug"] for c in client.get("/api/courses", headers=user).json()]
+    regular_slugs = [c["slug"] for c in client.get("/api/courses", headers=user).json()]
+    assert not {"exam-tau", "exam-networks"} & set(regular_slugs)
 
     exams = client.get("/api/exams", headers=user).json()
-    assert [(c["slug"], c["tests_total"], c["tests_passed"]) for c in exams] == [("exam-tau", 34, 0)]
-    exam_id = exams[0]["id"]
+    assert [(c["slug"], c["tests_total"], c["tests_passed"]) for c in exams] == [("exam-tau", 34, 0), ("exam-networks", 46, 0)]
 
     # экзаменационный курс не открывается как обычный, его тесты — не уроки с сердцами
-    assert client.get(f"/api/courses/{exam_id}", headers=user).status_code == 404
-    assert client.patch("/api/me", headers=user, json={"current_course_id": exam_id}).status_code == 422
-    assert client.post(f"/api/lessons/{first_test(client, user)['id']}/start", headers=user).status_code == 404
+    for exam in exams:
+        exam_id = exam["id"]
+        assert client.get(f"/api/courses/{exam_id}", headers=user).status_code == 404
+        assert client.patch("/api/me", headers=user, json={"current_course_id": exam_id}).status_code == 422
+        assert client.post(f"/api/lessons/{first_test(client, user, exam['slug'])['id']}/start", headers=user).status_code == 404
 
     # обычный курс не открывается в разделе «Экзамены»
     regular = client.get("/api/courses", headers=user).json()[0]["id"]
@@ -98,9 +143,10 @@ def test_course_page_lists_tests_and_finals(client):
 
 # ---------------------------------------------------------------- тест по вопросу
 
-def test_passing_test_gives_xp_only_once(client, db):
+@pytest.mark.parametrize("slug", ["exam-tau", "exam-networks"])
+def test_passing_test_gives_xp_only_once(client, db, slug):
     user = register(client, course=None)
-    test = first_test(client, user)
+    test = first_test(client, user, slug)
 
     attempt = client.post(f"/api/exams/tests/{test['id']}/start", headers=user).json()
     assert attempt["mode"] == "test" and attempt["title"] == test["title"] and attempt["seconds_left"] is None
@@ -118,15 +164,18 @@ def test_passing_test_gives_xp_only_once(client, db):
     assert finish(client, user, again)["xp"] == 0
     assert total_xp(db) == XP["test"]
 
-    course = client.get(f"/api/exams/{exam_course_id(client, user)}", headers=user).json()
+    course = client.get(f"/api/exams/{exam_course_id(client, user, slug)}", headers=user).json()
     first = course["sections"][0]["tests"][0]
     assert (first["best_score"], first["passed"], first["xp_earned"], first["attempts"]) == (100, True, True, 2)
-    assert client.get("/api/exams", headers=user).json()[0]["tests_passed"] == 1
+    summaries = {c["slug"]: c for c in client.get("/api/exams", headers=user).json()}
+    assert summaries[slug]["tests_passed"] == 1
+    assert all(c["tests_passed"] == 0 for key, c in summaries.items() if key != slug)
 
 
-def test_failed_test_shows_mistakes_and_retries_only_them(client, db):
+@pytest.mark.parametrize("slug", ["exam-tau", "exam-networks"])
+def test_failed_test_shows_mistakes_and_retries_only_them(client, db, slug):
     user = register(client, course=None)
-    test = first_test(client, user)
+    test = first_test(client, user, slug)
     attempt = client.post(f"/api/exams/tests/{test['id']}/start", headers=user).json()
     # два неверных ответа и последний вопрос без ответа — он тоже считается ошибкой
     answer_all(client, user, db, attempt, wrong=2, skip=1)
@@ -149,7 +198,7 @@ def test_failed_test_shows_mistakes_and_retries_only_them(client, db):
     assert retried["passed"] and retried["xp"] == 0, "повтор ошибок XP не даёт"
 
     # повтор ошибок не засчитывает сам тест
-    course = client.get(f"/api/exams/{exam_course_id(client, user)}", headers=user).json()
+    course = client.get(f"/api/exams/{exam_course_id(client, user, slug)}", headers=user).json()
     assert course["sections"][0]["tests"][0]["passed"] is False
     assert client.post(f"/api/exams/attempts/{retry['attempt_id']}/retry", headers=user).status_code == 409
 
@@ -194,9 +243,10 @@ def test_attempt_access_checks(client):
 
 # ---------------------------------------------------------------- итоговые тесты
 
-def test_full_final_contains_every_exercise(client, db):
+@pytest.mark.parametrize(("slug", "topics"), [("exam-tau", 34), ("exam-networks", 46)])
+def test_full_final_contains_every_exercise(client, db, slug, topics):
     user = register(client, course=None)
-    exam_id = exam_course_id(client, user)
+    exam_id = exam_course_id(client, user, slug)
     attempt = client.post(f"/api/exams/{exam_id}/final/full/start", headers=user).json()
     expected = db.scalars(
         select(Exercise.id).join(Lesson).join(Section).where(Section.course_id == exam_id)
@@ -208,12 +258,13 @@ def test_full_final_contains_every_exercise(client, db):
     answer_all(client, user, db, attempt)
     result = finish(client, user, attempt)
     assert result["passed"] and result["xp"] == XP["full"]
-    assert len(result["by_topic"]) == 34
+    assert len(result["by_topic"]) == topics
 
 
-def test_timed_final_gives_xp_only_in_time(client, db):
+@pytest.mark.parametrize("slug", ["exam-tau", "exam-networks"])
+def test_timed_final_gives_xp_only_in_time(client, db, slug):
     user = register(client, course=None)
-    exam_id = exam_course_id(client, user)
+    exam_id = exam_course_id(client, user, slug)
 
     attempt = client.post(f"/api/exams/{exam_id}/final/timed/start", headers=user).json()
     assert len(attempt["exercises"]) == TIMED_QUESTIONS == len({e["id"] for e in attempt["exercises"]})
