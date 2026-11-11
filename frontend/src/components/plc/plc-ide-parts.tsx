@@ -32,6 +32,22 @@ export function valueText(value: unknown): string {
   return value === true ? "TRUE" : value === false ? "FALSE" : value == null ? "—" : String(value);
 }
 
+export function VariableWriter({ symbols, onWrite, disabled, notice }: { symbols: PlcSymbol[]; onWrite: (name: string, value: string) => void; disabled: boolean; notice: string }) {
+  const [selected, setSelected] = useState("");
+  const [value, setValue] = useState("");
+  const writable = symbols.filter((symbol) => symbol.input && !symbol.constant);
+  const name = writable.some((symbol) => symbol.name === selected) ? selected : writable[0]?.name ?? "";
+  const boolean = writable.find((symbol) => symbol.name === name)?.type === "BOOL";
+  return <form className="plc-variable-writer" aria-label="Изменение переменной" onSubmit={(event) => { event.preventDefault(); if (name && !disabled) onWrite(name, boolean ? value || "TRUE" : value); }}>
+    <fieldset disabled={disabled || !writable.length}>
+      <label>Переменная<select aria-label="Переменная для записи" value={name} onChange={(event) => { setSelected(event.target.value); setValue(""); }}>{writable.map((symbol) => <option key={symbol.name} value={symbol.name}>{symbol.name} · {symbol.type}</option>)}</select></label>
+      <label>Новое значение{boolean ? <select aria-label="Новое значение" value={value || "TRUE"} onChange={(event) => setValue(event.target.value)}><option>TRUE</option><option>FALSE</option></select> : <input aria-label="Новое значение" value={value} maxLength={2000} onChange={(event) => setValue(event.target.value)} />}</label>
+      <button type="submit">Записать</button>
+    </fieldset>
+    <p role="status">{notice || (disabled ? "Запустите симуляцию или выполните один цикл для записи значений." : "Однократная запись перед следующим циклом. Программа может изменить значение.")}</p>
+  </form>;
+}
+
 export function WatchTable({ result, cycle, symbols }: { result?: PlcResult; cycle: number; symbols: PlcSymbol[] }) {
   const [filter, setFilter] = useState("");
   const row = result?.rows?.[cycle];

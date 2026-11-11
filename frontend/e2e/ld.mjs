@@ -24,21 +24,22 @@ try {
   await ld.getByRole("button", { name: "Вставить контакт: Нормально открытый" }).click();
   await ld.getByLabel("Имя элемента на схеме").fill("Permit");
   await ld.getByLabel("Имя элемента на схеме").press("Enter");
-  await ld.getByRole("button", { name: "Объявить Permit : BOOL" }).click();
+  const declarations = workbench.locator('[data-editor-label="Объявления LD"] .cm-content');
+  assert.ok((await declarations.textContent()).includes("Permit : BOOL;"));
 
   await ld.getByRole("button", { name: /^Контакт Start,/ }).click({ button: "right" });
   await ld.getByRole("menuitem", { name: "Параллельная ветвь", exact: true }).click();
   await ld.getByLabel("Имя элемента на схеме").fill("Manual");
   await ld.getByLabel("Имя элемента на схеме").press("Enter");
-  await ld.getByRole("button", { name: "Объявить Manual : BOOL" }).click();
+  assert.ok((await declarations.textContent()).includes("Manual : BOOL;"));
   await ld.getByRole("button", { name: /^Контакт Manual,/ }).dblclick();
   await ld.getByLabel("Имя элемента на схеме").fill("ManualMode");
   await ld.getByLabel("Имя элемента на схеме").press("Enter");
-  await ld.getByRole("button", { name: "Объявить ManualMode : BOOL" }).click();
+  assert.ok((await declarations.textContent()).includes("ManualMode : BOOL;"));
   await ld.getByRole("button", { name: "Добавить катушку (Ctrl+L)" }).click();
   await ld.getByLabel("Имя элемента на схеме").fill("Alarm");
   await ld.getByLabel("Имя элемента на схеме").press("Enter");
-  await ld.getByRole("button", { name: "Объявить Alarm : BOOL" }).click();
+  assert.ok((await declarations.textContent()).includes("Alarm : BOOL;"));
   await ld.getByLabel("Тип элемента").selectOption("set");
   await ld.getByRole("button", { name: "Установка (S) Alarm", exact: true }).waitFor();
 
@@ -63,9 +64,21 @@ try {
   assert.ok(await ld.getByTestId("ld-canvas").evaluate((element) => Number(element.getAttribute("width")) < 760));
   await ld.getByLabel("Масштаб LD").selectOption("1");
   assert.equal(await ld.getByTestId("ld-canvas").locator("circle").count(), 0);
+  const declarationText = await declarations.innerText();
+  await declarations.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText(declarationText.replace("Permit : BOOL;", "Permit : BOOL := TRUE;"));
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("asutp.plc.LD")));
+  assert.ok(stored.model.declarations.includes("Permit : BOOL := TRUE;"));
+  assert.ok(stored.model.declarations.includes("C1 : CTUD;"));
   await workbench.getByRole("button", { name: "Запустить симуляцию" }).click();
   await workbench.getByTestId("trace-table").locator("tbody tr").nth(8).waitFor();
-  assert.equal(await workbench.getByTestId("trace-table").locator("tbody tr").count(), 9);
+  await workbench.getByRole("button", { name: "Остановить симуляцию" }).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-label="Запустить симуляцию"]')?.disabled);
+  assert.ok(await workbench.getByTestId("trace-table").locator("tbody tr").count() >= 9);
+  const motorColumn = await workbench.getByTestId("trace-table").locator("th").allTextContents();
+  const motorValue = await workbench.getByTestId("trace-table").locator("tbody tr").nth(2).locator("td").nth(motorColumn.findIndex((name) => name.trim() === "Motor")).textContent();
+  assert.equal(motorValue, "TRUE");
   if (process.env.E2E_SHOTS) {
     mkdirSync(process.env.E2E_SHOTS, { recursive: true });
     await page.screenshot({ path: `${process.env.E2E_SHOTS}/ld-editor.png`, fullPage: true });

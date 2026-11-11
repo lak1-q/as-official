@@ -543,18 +543,25 @@ class Analyzer:
 def analyze(units):
     analyzer = Analyzer(units)
     for pou in units:
+        first_error = len(analyzer.errors)
         try:
             analyzer.cache.clear()
             analyzer.unit(pou)
         except CompileError as exc:
             analyzer.errors.append(exc)
+        if getattr(pou, "element_id", ""):
+            for error in analyzer.errors[first_error:]:
+                error.where, error.element_id = pou.origin, pou.element_id
     if analyzer.errors:
         raise SemanticErrors(analyzer.errors[:50])
     active, done = set(), set()
     def visit(name):
         if name in active:
             unit = next(u for u in units if u.name.upper() == name)
-            raise CompileError(f"Рекурсивный вызов или экземпляр POU {name} не поддерживается", unit.line)
+            error = CompileError(f"Рекурсивный вызов или экземпляр POU {name} не поддерживается", unit.line)
+            if getattr(unit, "element_id", ""):
+                error.where, error.element_id = unit.origin, unit.element_id
+            raise error
         if name in done:
             return
         active.add(name)

@@ -36,6 +36,19 @@ try {
   assert.equal(await ide.getByTestId("trace-table").locator("tbody tr").count(), 1);
   await ide.getByRole("button", { name: "Запустить симуляцию", exact: true }).click();
   await ide.getByTestId("trace-table").locator("tbody tr").nth(2).waitFor();
+  await ide.getByRole("tab", { name: "Ввод", exact: true }).click();
+  assert.equal(await ide.getByLabel("Число циклов").count(), 0);
+  await ide.getByLabel("Переменная для записи").selectOption("Count");
+  await ide.getByLabel("Новое значение").fill("1000");
+  await ide.getByRole("button", { name: "Записать", exact: true }).click();
+  await ide.getByText(/Count: запись перед циклом/).waitFor();
+  await ide.getByRole("tab", { name: "Трассировка", exact: true }).click();
+  await page.waitForFunction(() => {
+    const table = document.querySelector('[data-testid="trace-table"]');
+    const index = [...(table?.querySelectorAll("th") ?? [])].findIndex((cell) => cell.textContent.trim() === "Count");
+    return Number(table?.querySelector("tbody tr:last-child")?.children[index]?.textContent) >= 1001;
+  });
+  await ide.getByRole("button", { name: "Остановить симуляцию", exact: true }).click();
   await ide.locator('button[aria-label="Запустить симуляцию"]:enabled').waitFor();
   await ide.screenshot({ path: `${shots}/02-monitor-st.png` });
 
@@ -70,7 +83,7 @@ try {
     }
   }
   await ide.getByRole("button", { name: "Конфигурация задачи", exact: true }).click();
-  await ide.getByLabel("Число циклов").fill("3");
+  await ide.getByLabel("Время цикла, мс").fill("100");
   await ide.screenshot({ path: `${shots}/06-task.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await ide.getByRole("tab", { name: "ST", exact: true }).click();

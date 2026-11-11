@@ -103,7 +103,12 @@ def simulate(source: str | Module, language: str, cycles: int, cycle_ms: int, in
     payload = None
     for line in run["stdout"].splitlines():
         if line.startswith(mark):
-            payload = json.loads(line[len(mark):])
+            try:
+                payload = json.loads(line[len(mark):])
+            except json.JSONDecodeError:
+                # Batch compatibility endpoint shares Python's stdout limit.
+                # Live sessions send bounded snapshots over their own protocol.
+                payload = None
     columns = [c.label for c in compiled.columns[:MAX_COLUMNS]]
     result = {"columns": ["Цикл", "Время"] + columns, "rows": [], "runtime_error": None, "variables": compiled.symbols,
               "timed_out": run["timed_out"], "duration_ms": run["duration_ms"]}
@@ -111,6 +116,8 @@ def simulate(source: str | Module, language: str, cycles: int, cycle_ms: int, in
         result["rows"], result["runtime_error"] = payload["rows"], payload["error"]
         if payload["error"] and "лимит операций" in payload["error"]["message"]:
             result["timed_out"] = True
+    elif run.get("truncated"):
+        result["runtime_error"] = {"cycle": None, "line": 0, "message": "Трасса слишком большая для пакетного запуска. Используйте непрерывную сессию ПЛК"}
     elif run["timed_out"]:
         result["runtime_error"] = {"cycle": None, "line": 0, "message": "Программа выполнялась слишком долго — проверьте циклы WHILE/REPEAT/FOR"}
     else:

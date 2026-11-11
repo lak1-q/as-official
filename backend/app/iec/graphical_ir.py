@@ -1,6 +1,6 @@
 """Graph models lower directly to structured IR; ST fragments are parsed locally.
 
-Only user-entered expressions and SFC action bodies use the ST parser. No
+User-entered declarations, expressions and SFC action bodies use the ST parser. No
 generated ST program is fed into the compiler.
 """
 from functools import reduce
@@ -67,7 +67,20 @@ class Builder:
     def __init__(self, language, model):
         self.unit = Pou("PROGRAM", language + "_Program", 1)
         self.module = Module([self.unit], language=language)
+        self.block_members = dict(FB_MEMBERS)
+        self.block_outputs = dict(rt.FB_OUTPUTS)
+        if language == "FBD":
+            from .custom_blocks import parse_blocks
+            units, descriptions = parse_blocks(model.get("functionBlocks", []))
+            self.module.units.extend(units)
+            for block in descriptions:
+                self.block_members[block["name"]] = {port["name"].lower(): port["type"] for port in block["inputs"] + block["outputs"]}
+                self.block_outputs[block["name"]] = tuple(port["name"].lower() for port in block["outputs"])
         self.declared = {}
+        self.language = language
+        if "declarations" in model:
+            self.parse_declarations(model["declarations"])
+            return
         items = model.get("variables") or []
         if not isinstance(items, list) or len(items) > MAX_ELEMENTS:
             raise ModelError("variables: нужен список переменных")
@@ -81,6 +94,34 @@ class Builder:
             init = item.get("init")
             initial = expression(_literal(init, f"Начальное значение {name}"), name) if init not in (None, "") else None
             self.declare(name, typ, f"переменная {name}", str(item.get("id") or f"variables/{i}"), initial)
+
+    def parse_declarations(self, source):
+        try:
+            if not isinstance(source, str) or len(source) > SOURCE_LIMIT:
+                raise ModelError(f"Объявления {self.language} должны быть текстом до 30000 символов")
+            parser = Parser(tokenize(source))
+            if parser.is_kw("PROGRAM"):
+                parser.next()
+                self.unit.name = parser.expect_id("имя программы").value
+            sections = 0
+            while parser.tok.kind != "eof":
+                if not parser.is_kw("VAR", "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR_TEMP", "VAR_GLOBAL"):
+                    raise parser.error("Ожидался раздел VAR … END_VAR")
+                sections += 1
+                for decl in parser.parse_var_section():
+                    if decl.name in self.declared:
+                        raise ModelError(f"Переменная {decl.display} объявлена дважды", decl.line, 1)
+                    decl.origin, decl.element_id = f"объявления {self.language}", "declarations"
+                    self.unit.vars.append(decl)
+                    self.declared[decl.name] = decl.type.name
+                parser.skip_semicolons()
+            if not sections:
+                raise ModelError("Добавьте раздел VAR … END_VAR", 1, 1)
+            if len(self.unit.vars) > MAX_ELEMENTS:
+                raise ModelError(f"Слишком много переменных {self.language}")
+        except CompileError as exc:
+            exc.where, exc.element_id = f"объявления {self.language}", "declarations"
+            raise
 
     def declare(self, name, typ, origin="", element_id="", init=None):
         key = name.lower()
@@ -268,7 +309,7 @@ def lower_fbd(model):
             return call(symbol, [(None, a) for a in args])
         if kind == "fb":
             typ = str(node.get("type", "")).upper()
-            if typ not in rt.STANDARD_FBS:
+            if typ not in b.block_members:
                 raise ModelError(f"{origin}: неизвестный функциональный блок {typ}")
             instance = _ident(node.get("instance"), f"{origin}, имя экземпляра {typ}")
             if instance.lower() in instances:
@@ -278,12 +319,12 @@ def lower_fbd(model):
             args = []
             for param, value in (node.get("inputs") or {}).items():
                 key = str(param).lower()
-                if key not in FB_MEMBERS[typ] or key in rt.FB_OUTPUTS[typ]:
+                if key not in b.block_members[typ] or key in b.block_outputs[typ]:
                     raise ModelError(f"{origin}: у блока {typ} нет входа {param}")
                 args.append((key, node_ir(value, origin, f"{eid}/inputs/{key}", pre, depth + 1)))
             pre.append(b.invoke(instance, args, origin, eid))
-            out = str(node.get("output") or rt.FB_OUTPUTS[typ][0]).lower()
-            if out not in rt.FB_OUTPUTS[typ]:
+            out = str(node.get("output") or b.block_outputs[typ][0]).lower()
+            if out not in b.block_outputs[typ]:
                 raise ModelError(f"{origin}: у блока {typ} нет выхода {out.upper()}")
             return var(instance + "." + out)
         raise ModelError(f"{origin}: неизвестный элемент схемы")

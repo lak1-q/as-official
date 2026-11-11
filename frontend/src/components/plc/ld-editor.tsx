@@ -6,7 +6,8 @@ import { MiniInput, MiniSelect, Suggestions } from "./controls";
 import { LdCanvas, LdSymbol } from "./ld-canvas";
 import { layoutLd } from "./ld-layout";
 import { CONTACT_TYPES, COIL_TYPES, LD_BLOCKS, canDrop, insertContact, insertParallel, moveContact, outputsOf, pinValue, removeTarget, selectedElement, setOutputs, type LdTarget } from "./ld-model";
-import { VariablesEditor } from "./variables-editor";
+import { LdDeclarationsEditor } from "./ld-declarations-editor";
+import { nameLdElements } from "./ld-declarations";
 
 function Tool({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick}
@@ -17,7 +18,7 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
   const [selected, setSelected] = useState<LdTarget>({ rung: 0, kind: "network" });
   const [editing, setEditing] = useState<LdTarget>();
   const [zoom, setZoom] = useState(1);
-  const [past, setPast] = useState<LdRung[][]>([]), [future, setFuture] = useState<LdRung[][]>([]);
+  const [past, setPast] = useState<LdModel[]>([]), [future, setFuture] = useState<LdModel[]>([]);
   const [context, setContext] = useState<{ x: number; y: number }>();
   const id = useId();
   const active: LdTarget = value.rungs[selected.rung] ? selected : { rung: 0, kind: "network" };
@@ -28,8 +29,8 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
   const names = variableSuggestions(value.variables, instances);
   const commit = (edit: (rungs: LdRung[]) => LdTarget | undefined) => {
     const rungs = structuredClone(value.rungs), target = edit(rungs);
-    setPast((history) => [...history.slice(-59), value.rungs]); setFuture([]);
-    onChange({ ...value, rungs });
+    setPast((history) => [...history.slice(-59), value]); setFuture([]);
+    onChange(nameLdElements({ ...value, rungs }));
     setSelected(target ?? { rung: Math.max(0, Math.min(active.rung, rungs.length - 1)), kind: "network" });
     setEditing(undefined); setContext(undefined);
     return target;
@@ -37,11 +38,11 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
   const select = (target: LdTarget) => { setSelected(target); setEditing(undefined); setContext(undefined); };
   const undo = () => {
     if (!past.length) return;
-    onChange({ ...value, rungs: past[past.length - 1] }); setFuture((history) => [value.rungs, ...history]); setPast(past.slice(0, -1)); setEditing(undefined); setSelected({ rung: 0, kind: "network" });
+    onChange(past[past.length - 1]); setFuture((history) => [value, ...history]); setPast(past.slice(0, -1)); setEditing(undefined); setSelected({ rung: 0, kind: "network" });
   };
   const redo = () => {
     if (!future.length) return;
-    onChange({ ...value, rungs: future[0] }); setPast((history) => [...history, value.rungs]); setFuture(future.slice(1)); setEditing(undefined); setSelected({ rung: 0, kind: "network" });
+    onChange(future[0]); setPast((history) => [...history, value]); setFuture(future.slice(1)); setEditing(undefined); setSelected({ rung: 0, kind: "network" });
   };
   const addNetwork = () => commit((rungs) => {
     const index = Math.min(active.rung + 1, rungs.length);
@@ -85,7 +86,10 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
     if (current) Object.assign(current, patch);
     return target;
   });
-  const rename = (target: LdTarget, name: string) => updateElement(target, { var: name });
+  const rename = (target: LdTarget, name: string) => {
+    if (selectedElement(value, target)?.var === name) { setEditing(undefined); return; }
+    updateElement(target, { var: name });
+  };
   const move = (from: LdTarget, to: LdTarget) => {
     if (!canDrop(value, from, to)) return;
     commit((rungs) => {
@@ -113,11 +117,10 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
       }
     });
   };
-  const isNewVariable = element && !definition && /^[A-Za-z_]\w*$/.test(element.var) && !["TRUE", "FALSE"].includes(element.var.toUpperCase()) && !value.variables.some((variable) => variable.name.toLowerCase() === element.var.toLowerCase());
 
   return <div className="grid min-w-0 gap-3" data-testid="ld-editor" onPointerDown={(event) => { if (!(event.target as Element).closest('[role="menu"]')) setContext(undefined); }}
     onKeyDown={(event) => {
-      if ((event.target as Element).closest("input, select, textarea")) return;
+      if ((event.target as Element).closest('input, select, textarea, [contenteditable="true"]')) return;
       const ctrl = event.ctrlKey || event.metaKey;
       const canvasTarget = !!(event.target as Element).closest("[data-ld-target]");
       if (ctrl && ["o", "r", "l", "b", "z", "y"].includes(event.key.toLowerCase())) {
@@ -144,7 +147,7 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
         setContext({ x: Math.min(bounds.left + 24, innerWidth - 225), y: Math.min(bounds.top + 60, innerHeight - 300) });
       }
     }}>
-    {showVariables && <VariablesEditor value={value.variables} onChange={(variables) => onChange({ ...value, variables })} />}
+    {showVariables && <LdDeclarationsEditor model={value} onChange={onChange} />}
     <Suggestions id="ld-names" names={names} />
     <div className="overflow-hidden rounded-lg border bg-card">
       <div className="flex flex-wrap items-center gap-1 border-b bg-muted/30 p-1.5" role="toolbar" aria-label="Редактирование LD">
@@ -169,11 +172,11 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
     <section className="grid gap-3 rounded-lg border bg-muted/15 p-3" aria-label="Свойства выбранного элемента">
       <div className="flex items-center justify-between gap-2"><h4 className="text-xs font-semibold">Сеть {active.rung + 1} · {element ? definition?.name ?? (active.kind === "contact" ? "Контакт" : "Катушка") : active.kind === "wire" ? "Соединение" : "Свойства сети"}</h4><span className="text-xs text-muted-foreground">{value.rungs.length} сетей</span></div>
       {element && <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-xs" htmlFor={`${id}-name`}>{definition ? "Экземпляр блока" : "Переменная"}<MiniInput id={`${id}-name`} aria-label={definition ? "Имя экземпляра" : "Переменная элемента"} list="ld-names" value={element.var} onChange={(event) => rename(active, event.target.value)} placeholder="???" /></label>
+        <label className="grid gap-1 text-xs" htmlFor={`${id}-name`}>{definition ? "Экземпляр блока" : "Переменная"}<MiniInput key={`${JSON.stringify(active)}:${element.var}`} id={`${id}-name`} aria-label={definition ? "Имя экземпляра" : "Переменная элемента"} list="ld-names" defaultValue={element.var} onBlur={(event) => { const name = event.target.value.trim(); if (name !== element.var) rename(active, name); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} placeholder="???" /></label>
         <label className="grid gap-1 text-xs" htmlFor={`${id}-kind`}>Тип элемента<MiniSelect id={`${id}-kind`} aria-label="Тип элемента" value={element.kind} onChange={(event) => {
           const kind = event.target.value as LdCoilKind | LdContact["kind"];
           const blockKind = kind as LdCoilKind;
-          const nextVar = active.kind === "coil" && !!LD_BLOCKS[blockKind] !== !!definition ? LD_BLOCKS[blockKind] ? instanceName(blockKind) : "" : element.var;
+          const nextVar = active.kind === "coil" && LD_BLOCKS[blockKind]?.name !== definition?.name ? LD_BLOCKS[blockKind] ? instanceName(blockKind) : "" : element.var;
           const pins = LD_BLOCKS[blockKind]?.inputs.slice(1).map((pin) => pin.toLowerCase()) ?? [];
           const inputs = Object.fromEntries(Object.entries(coil?.inputs ?? {}).filter(([pin]) => pins.includes(pin.toLowerCase())));
           updateElement(active, { kind, var: nextVar, ...(active.kind === "coil" ? { inputs } : {}) });
@@ -182,7 +185,6 @@ export function LdEditor({ value, onChange, showVariables = true }: { value: LdM
           {definition.inputs.slice(1).map((pin) => <label key={pin} className="grid gap-1 text-xs" htmlFor={`${id}-${pin}`}>{pin}<MiniInput id={`${id}-${pin}`} aria-label={`Вход ${pin}`} value={pinValue(coil, pin)} list="ld-names" onChange={(event) => updateElement(active, { inputs: { ...coil.inputs, [pin.toLowerCase()]: event.target.value } })} /></label>)}
         </>}
       </div>}
-      {isNewVariable && element && <button type="button" className="justify-self-start text-xs text-primary underline underline-offset-2" onClick={() => onChange({ ...value, variables: [...value.variables, { name: element.var, type: "BOOL" }] })}>Объявить {element.var} : BOOL</button>}
       {rung && <label className="grid gap-1 text-xs" htmlFor={`${id}-comment`}>Комментарий сети<MiniInput id={`${id}-comment`} value={rung.comment ?? ""} onChange={(event) => commit((rungs) => { rungs[active.rung].comment = event.target.value; return active; })} /></label>}
     </section>
     {context && <div role="menu" aria-label="Действия LD" className="fixed z-50 grid min-w-52 rounded-lg border bg-popover p-1 text-sm shadow-lg" style={{ left: Math.max(4, context.x), top: Math.max(4, context.y) }}>

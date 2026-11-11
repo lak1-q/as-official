@@ -109,21 +109,30 @@ def render(module):
             else:
                 add(pad + k.upper() + ";", s)
 
-    unit = module.units[0]
-    add("PROGRAM " + unit.name)
-    add("VAR")
-    for decl in unit.vars:
-        add(f"    {decl.display or decl.name} : {decl.type.label()}" + (" := " + expression(decl.init) if decl.init is not None else "") + ";")
-        decl.line = len(lines)
-        if decl.origin:
-            origins[decl.line] = decl.origin
-        if decl.element_id:
-            elements[decl.line] = decl.element_id
-        if decl.init is not None:
-            anchor(decl.init, decl.line)
-    add("END_VAR")
-    body(unit.body)
-    add("END_PROGRAM")
+    for unit in module.units:
+        add(unit.kind + " " + unit.name)
+        unit.line = len(lines)
+        section = None
+        for decl in unit.vars:
+            group = (decl.section, decl.constant)
+            if group != section:
+                if section is not None:
+                    add("END_VAR")
+                add(decl.section + (" CONSTANT" if decl.constant else ""))
+                section = group
+            add(f"    {decl.display or decl.name}" + (f" AT {decl.address}" if decl.address else "") + f" : {decl.type.label()}" + (" := " + expression(decl.init) if decl.init is not None else "") + ";")
+            decl.line = len(lines)
+            if decl.origin:
+                origins[decl.line] = decl.origin
+            if decl.element_id:
+                elements[decl.line] = decl.element_id
+            if decl.init is not None:
+                anchor(decl.init, decl.line)
+        if section is None:
+            add("VAR")
+        add("END_VAR")
+        body(unit.body)
+        add("END_" + unit.kind)
     module.display_source = "\n".join(lines) + "\n"
     module.origins, module.elements = origins, elements
     return module

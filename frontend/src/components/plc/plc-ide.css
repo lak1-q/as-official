@@ -183,3 +183,10 @@
   .plc-message-error, .plc-message-heading { grid-template-columns: minmax(0, 1fr); }
   .plc-message-heading span:last-child { display: none; }
 }
+.plc-variable-writer { padding: 12px; border-top: 1px solid var(--border); }
+.plc-variable-writer fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; }
+.plc-variable-writer label { display: grid; gap: 4px; min-width: 0; flex: 1 1 130px; font-size: 12px; }
+.plc-variable-writer input, .plc-variable-writer select { width: 100%; min-width: 0; padding: 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--background); }
+.plc-variable-writer button { padding: 7px 12px; border: 1px solid var(--border); border-radius: 4px; }
+.plc-variable-writer fieldset:disabled { opacity: .5; }
+.plc-variable-writer p { margin-top: 8px; font-size: 11px; opacity: .8; }

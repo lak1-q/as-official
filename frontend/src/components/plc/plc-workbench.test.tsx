@@ -7,6 +7,38 @@ import { PlcWorkbench } from "./plc-workbench";
 vi.mock("@/components/code/code-editor", () => ({ CodeEditor: ({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) => <textarea aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} /> }));
 
 const variables = [{ name: "Sensor", type: "BOOL", constant: false, input: true, address: "%IX0.0" }];
+class MockSocket {
+  static OPEN = 1;
+  static instances: MockSocket[] = [];
+  readyState = 1;
+  onopen?: () => void;
+  onmessage?: (event: { data: string }) => void;
+  onclose?: () => void;
+  onerror?: () => void;
+  count = 0;
+  running = false;
+  timer?: ReturnType<typeof setInterval>;
+  constructor() { MockSocket.instances.push(this); queueMicrotask(() => this.onopen?.()); }
+  state(command?: string) {
+    this.onmessage?.({ data: JSON.stringify({ type: "state", command, running: this.running, total_cycles: this.count,
+      ok: true, errors: [], st: null, variables, columns: ["Цикл", "Время", "Sensor"],
+      rows: Array.from({ length: this.count }, (_, i) => [i, `T#${i * 100}ms`, i > 0]) }) });
+  }
+  send = vi.fn((payload: string) => {
+    const data = JSON.parse(payload);
+    if (!data.command) { this.state(); return; }
+    if (data.command === "step") this.count++;
+    if (data.command === "start") {
+      this.running = true;
+      this.timer = setInterval(() => { this.count++; this.state(); }, 30);
+    }
+    if (data.command === "pause" || data.command === "reset") { this.running = false; clearInterval(this.timer); }
+    if (data.command === "reset") this.count = 0;
+    this.state(data.command);
+    if (data.command === "write") this.onmessage?.({ data: JSON.stringify({ type: "written", name: data.name, cycle: this.count }) });
+  });
+  close() { clearInterval(this.timer); this.readyState = 3; this.onclose?.(); }
+}
 function mockApi() {
   const fetchMock = vi.fn().mockImplementation(async (url: string, options: RequestInit) => {
     const body = JSON.parse(options.body as string);
@@ -19,35 +51,36 @@ function setup() {
   localStorage.setItem("asutp.plc.ST", JSON.stringify({ source: "PROGRAM Main\nVAR Sensor : BOOL; END_VAR\nSensor := NOT Sensor;\nEND_PROGRAM", inputs: [{ cycle: 2, name: "Sensor", value: "TRUE" }], cycles: 3, cycleMs: 100 }));
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}><PlcWorkbench /></QueryClientProvider>);
 }
-beforeEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); MockSocket.instances = []; vi.stubGlobal("WebSocket", MockSocket); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Рабочий процесс IDE ПЛК", () => {
-  it("сразу выполняет один цикл после проверки, отсекая будущие входы", async () => {
+  it("создаёт одну сессию и выполняет шаги без повторных HTTP-прогонов", async () => {
     const fetchMock = mockApi(); setup();
     expect(screen.getByRole("button", { name: "Запустить симуляцию" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /Подключиться к симулятору/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Один цикл" }));
     await screen.findByTestId("trace-table");
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/plc/check", "/api/plc/run"]);
-    const request = JSON.parse(fetchMock.mock.calls[1][1].body);
-    expect(request.cycles).toBe(1); expect(request.inputs).toEqual([]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/plc/check"]);
+    const socket = MockSocket.instances[0];
+    const request = JSON.parse(socket.send.mock.calls[0][0]);
+    expect(request.body.cycles).toBeUndefined(); expect(request.body.inputs).toHaveLength(1);
     expect(within(screen.getByTestId("plc-watch")).getByText("FALSE")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Один цикл" }));
     await waitFor(() => expect(within(screen.getByTestId("plc-watch")).getByText("TRUE")).toBeInTheDocument());
-    expect(JSON.parse(fetchMock.mock.calls[2][1].body).cycles).toBe(2);
+    expect(MockSocket.instances).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("останавливается на границе цикла и продолжает без пропуска", async () => {
-    const fetchMock = mockApi(); setup();
+    mockApi(); setup();
     await userEvent.click(screen.getByRole("button", { name: "Запустить симуляцию" }));
     await screen.findByTestId("trace-table");
     await userEvent.click(screen.getByRole("button", { name: "Остановить симуляцию" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Один цикл" })).toBeEnabled());
-    const completed = fetchMock.mock.calls.filter((c) => c[0].endsWith("/run")).length;
+    const completed = MockSocket.instances[0].count;
     await userEvent.click(screen.getByRole("button", { name: "Один цикл" }));
-    await waitFor(() => expect(fetchMock.mock.calls.filter((c) => c[0].endsWith("/run"))).toHaveLength(completed + 1));
-    expect(JSON.parse(fetchMock.mock.lastCall?.[1].body).cycles).toBe(completed + 1);
+    expect(MockSocket.instances[0].count).toBe(completed + 1);
   });
 
   it("показывает ошибки проверки при прямом запуске", async () => {
@@ -73,7 +106,8 @@ describe("Рабочий процесс IDE ПЛК", () => {
     mockApi(); setup(); await userEvent.click(screen.getByRole("button", { name: "Собрать проект" }));
     await screen.findByText("Сборка завершена. Ошибок: 0.");
     await userEvent.click(screen.getByRole("button", { name: "Конфигурация задачи" }));
-    expect(screen.getByLabelText("Число циклов")).toHaveValue(3);
+    expect(screen.queryByLabelText("Число циклов")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Время цикла, мс")).toHaveValue(100);
     expect(document.querySelector('#plc-input-names option[value="%IX0.0"]')).toBeInTheDocument();
   });
 
@@ -94,13 +128,28 @@ describe("Рабочий процесс IDE ПЛК", () => {
     mockApi(); setup();
     await userEvent.click(screen.getByRole("button", { name: "Запустить симуляцию" }));
     await waitFor(() => expect(screen.getByLabelText("Просмотр цикла")).toHaveAttribute("max", "2"));
+    await userEvent.click(screen.getByRole("button", { name: "Остановить симуляцию" }));
     fireEvent.change(screen.getByLabelText("Просмотр цикла"), { target: { value: "0" } });
     expect(within(screen.getByTestId("plc-watch")).getByText("FALSE")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Сбросить симуляцию" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Сбросить симуляцию" }));
-    expect(screen.queryByTestId("trace-table")).not.toBeInTheDocument();
+    expect(MockSocket.instances[0].count).toBe(0);
     await userEvent.click(screen.getByRole("button", { name: "Один цикл" }));
     expect(await screen.findByTestId("trace-table")).toBeInTheDocument();
     expect(within(screen.getByTestId("plc-watch")).getByText("FALSE")).toBeInTheDocument();
+  });
+
+  it("передаёт изменение переменной во время работы и подтверждает цикл записи", async () => {
+    mockApi(); setup();
+    await userEvent.click(screen.getByRole("button", { name: "Запустить симуляцию" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Остановить симуляцию" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("tab", { name: "Ввод" }));
+    await userEvent.selectOptions(screen.getByLabelText("Новое значение"), "FALSE");
+    await userEvent.click(screen.getByRole("button", { name: "Записать" }));
+    expect(MockSocket.instances[0].send.mock.calls.some(([payload]) => {
+      const data = JSON.parse(payload); return data.command === "write" && data.name === "Sensor" && data.value === "FALSE";
+    })).toBe(true);
+    expect(await screen.findByText(/Sensor: запись перед циклом/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Остановить симуляцию" }));
   });
 });

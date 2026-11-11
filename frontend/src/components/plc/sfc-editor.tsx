@@ -1,8 +1,10 @@
 import { Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import type { SfcAction, SfcModel, SfcStep } from "@/lib/plc";
-import { MiniButton, MiniInput, MiniSelect, RemoveButton, Suggestions } from "./controls";
-import { VariablesEditor } from "./variables-editor";
+import { MiniButton, MiniSelect, NameInput, RemoveButton, Suggestions } from "./controls";
+import { GraphicalDeclarationsEditor } from "./graphical-declarations-editor";
+import { declareSfcElements, freshName, renameStepReferences } from "./graphical-declarations";
+import { GraphicalHistoryTools, graphicalHistoryKey, useGraphicalHistory } from "./use-graphical-history";
 
 const QUALIFIERS: Record<SfcAction["qualifier"], string> = {
   N: "N — пока шаг активен",
@@ -99,6 +101,8 @@ export function SfcDiagram({ model, values }: { model: SfcModel; values?: Record
 // ================================================================ редактор
 
 export function SfcEditor({ value, onChange, showVariables = true }: { value: SfcModel; onChange: (m: SfcModel) => void; showVariables?: boolean }) {
+  const history = useGraphicalHistory(value, onChange, declareSfcElements);
+  const commit = history.commit;
   const stepNames = value.steps.map((s) => s.name);
   const names = [...value.variables.map((v) => v.name), ...stepNames.flatMap((n) => [`${n}_X`, `${n}_T`])];
 
@@ -108,18 +112,20 @@ export function SfcEditor({ value, onChange, showVariables = true }: { value: Sf
     // Переименование шага — переходы следуют за ним.
     const transitions =
       patch.name !== undefined && patch.name !== old
-        ? value.transitions.map((t) => ({ ...t, from: t.from === old ? patch.name! : t.from, to: t.to === old ? patch.name! : t.to }))
+        ? value.transitions.map((t) => ({ ...t, from: t.from.toLowerCase() === old.toLowerCase() ? patch.name! : t.from, to: t.to.toLowerCase() === old.toLowerCase() ? patch.name! : t.to }))
         : value.transitions;
-    onChange({ ...value, steps, transitions });
+    const next = { ...value, steps, transitions };
+    commit(patch.name !== undefined && patch.name !== old ? renameStepReferences(next, old, patch.name) : next);
   };
   const setAction = (i: number, k: number, patch: Partial<SfcAction>) =>
     setStep(i, { actions: value.steps[i].actions.map((a, j) => (j === k ? { ...a, ...patch } : a)) });
   const setTransition = (k: number, patch: Partial<SfcModel["transitions"][number]>) =>
-    onChange({ ...value, transitions: value.transitions.map((t, j) => (j === k ? { ...t, ...patch } : t)) });
+    commit({ ...value, transitions: value.transitions.map((t, j) => (j === k ? { ...t, ...patch } : t)) });
 
   return (
-    <div className="grid gap-4" data-testid="sfc-editor">
-      {showVariables && <VariablesEditor value={value.variables} onChange={(variables) => onChange({ ...value, variables })} />}
+    <div className="grid gap-4" data-testid="sfc-editor" onKeyDown={(event) => graphicalHistoryKey(event, history)}>
+      {showVariables && <GraphicalDeclarationsEditor language="SFC" model={value} onChange={onChange} />}
+      <GraphicalHistoryTools history={history} />
       <Suggestions id="sfc-names" names={names} />
       <SfcDiagram model={value} />
       <p className="text-xs text-muted-foreground">
@@ -131,7 +137,7 @@ export function SfcEditor({ value, onChange, showVariables = true }: { value: Sf
         {value.steps.map((step, i) => (
           <div key={i} className="grid gap-1.5 rounded-xl border p-2" data-testid="sfc-step">
             <div className="flex flex-wrap items-center gap-1.5 text-sm">
-              <MiniInput className="w-32" aria-label="Имя шага" value={step.name} onChange={(e) => setStep(i, { name: e.target.value })} />
+              <NameInput className="w-32" aria-label="Имя шага" value={step.name} onCommit={(name) => setStep(i, { name })} />
               <label className="flex items-center gap-1 text-xs">
                 <input type="radio" name="sfc-initial" checked={Boolean(step.initial)} onChange={() => setStep(i, { initial: true })} />
                 начальный
@@ -140,7 +146,7 @@ export function SfcEditor({ value, onChange, showVariables = true }: { value: Sf
               <RemoveButton
                 label={`Удалить шаг ${step.name}`}
                 onClick={() =>
-                  onChange({
+                  commit({
                     ...value,
                     steps: value.steps.filter((_, j) => j !== i),
                     transitions: value.transitions.filter((t) => t.from !== step.name && t.to !== step.name),
@@ -175,7 +181,7 @@ export function SfcEditor({ value, onChange, showVariables = true }: { value: Sf
                     onChange={(e) => setAction(i, k, { code: e.target.value })}
                   />
                 ) : (
-                  <MiniInput className="w-28" list="sfc-names" aria-label="Переменная действия" value={action.var ?? ""} onChange={(e) => setAction(i, k, { var: e.target.value })} />
+                  <NameInput className="w-28" list="sfc-names" aria-label="Переменная действия" value={action.var ?? ""} onCommit={(name) => setAction(i, k, { var: name })} />
                 )}
                 <RemoveButton label="Удалить действие" onClick={() => setStep(i, { actions: step.actions.filter((_, j) => j !== k) })} />
               </div>
@@ -186,8 +192,9 @@ export function SfcEditor({ value, onChange, showVariables = true }: { value: Sf
           </div>
         ))}
         <MiniButton
+          data-add-step=""
           className="justify-self-start"
-          onClick={() => onChange({ ...value, steps: [...value.steps, { name: `Step${value.steps.length + 1}`, initial: value.steps.length === 0, actions: [] }] })}
+          onClick={() => commit({ ...value, steps: [...value.steps, { name: freshName("Step", stepNames), initial: value.steps.length === 0, actions: [] }] })}
         >
           <Plus aria-hidden /> Шаг
         </MiniButton>
@@ -209,14 +216,14 @@ export function SfcEditor({ value, onChange, showVariables = true }: { value: Sf
               ))}
             </MiniSelect>
             <span className="text-muted-foreground">если</span>
-            <MiniInput className="min-w-40 flex-1" list="sfc-names" aria-label="Условие перехода" value={t.condition} onChange={(e) => setTransition(k, { condition: e.target.value })} />
-            <RemoveButton label="Удалить переход" onClick={() => onChange({ ...value, transitions: value.transitions.filter((_, j) => j !== k) })} />
+            <NameInput className="min-w-40 flex-1" list="sfc-names" aria-label="Условие перехода" value={t.condition} onCommit={(condition) => setTransition(k, { condition })} />
+            <RemoveButton label="Удалить переход" onClick={() => commit({ ...value, transitions: value.transitions.filter((_, j) => j !== k) })} />
           </div>
         ))}
         <MiniButton
           className="justify-self-start"
           disabled={!stepNames.length}
-          onClick={() => onChange({ ...value, transitions: [...value.transitions, { from: stepNames[0], to: stepNames[stepNames.length - 1], condition: "TRUE" }] })}
+          onClick={() => commit({ ...value, transitions: [...value.transitions, { from: stepNames[0], to: stepNames[stepNames.length - 1], condition: "TRUE" }] })}
         >
           <Plus aria-hidden /> Переход
         </MiniButton>

@@ -40,3 +40,25 @@ def execute(files: dict[str, str], stdin: str = "", entry: str = "main.py") -> d
 def run_program(code: str, stdin: str = "") -> dict:
     """Свободный запуск программы ученика (песочница, кнопка «Запустить»)."""
     return execute({"main.py": code}, stdin)
+
+
+def live_request(path: str, data: dict) -> dict:
+    """Same protocol locally and in Docker; workers always live in runner."""
+    if not settings.runner_url:
+        from .plc_sessions import sessions
+        if path == "/sessions":
+            return sessions.create(data["files"], data["cycle_ms"])
+        return sessions.request(data["session_id"], data["command"], data.get("writes"))
+    request = urllib.request.Request(settings.runner_url.rstrip("/") + path,
+                                     data=json.dumps(data).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=sandbox.WALL_TIMEOUT + 10) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        detail = json.loads(exc.read() or b"{}").get("detail", "Сервис ПЛК недоступен")
+        if exc.code == 422:
+            raise ValueError(detail) from exc
+        raise RunnerUnavailable(detail) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RunnerUnavailable("Сервис ПЛК недоступен") from exc

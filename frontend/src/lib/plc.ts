@@ -24,7 +24,7 @@ export type LdCoilKind = "out" | "neg" | "set" | "reset" | "ton" | "tof" | "tp" 
 export type LdCoil = { var: string; kind: LdCoilKind; pt?: string; pv?: string; reset?: string; inputs?: Record<string, string> };
 /** Ступень: последовательные блоки; блок — параллельные ветви; ветвь — последовательные контакты. */
 export type LdRung = { blocks: LdContact[][][]; coil: LdCoil; coils?: LdCoil[]; comment?: string };
-export type LdModel = { variables: PlcVariable[]; rungs: LdRung[] };
+export type LdModel = { variables: PlcVariable[]; declarations?: string; rungs: LdRung[] };
 
 // ---------------------------------------------------------------- FBD
 export type FbdNode =
@@ -33,13 +33,15 @@ export type FbdNode =
   | { kind: "const"; value: string }
   | { kind: "op"; op: string; args: FbdNode[] }
   | { kind: "fb"; type: string; instance: string; inputs: Record<string, FbdNode>; output: string };
-export type FbdModel = { variables: PlcVariable[]; networks: { id?: string; target: string; expr: FbdNode }[] };
+export type FbdBlockPort = PlcVariable & { defaultExpression?: boolean };
+export type FbdFunctionBlock = { name: string; source: string; inputs: FbdBlockPort[]; outputs: FbdBlockPort[] };
+export type FbdModel = { variables: PlcVariable[]; declarations?: string; autoTypes?: Record<string, string>; functionBlocks?: FbdFunctionBlock[]; networks: { id?: string; target: string; expr: FbdNode; comment?: string }[] };
 
 // ---------------------------------------------------------------- SFC
 export type SfcAction = { qualifier: "N" | "S" | "R" | "P"; var?: string; code?: string };
 export type SfcStep = { name: string; initial?: boolean; actions: SfcAction[] };
 export type SfcTransition = { from: string; to: string; condition: string };
-export type SfcModel = { variables: PlcVariable[]; steps: SfcStep[]; transitions: SfcTransition[] };
+export type SfcModel = { variables: PlcVariable[]; declarations?: string; steps: SfcStep[]; transitions: SfcTransition[] };
 
 export type PlcModel = LdModel | FbdModel | SfcModel;
 
@@ -62,7 +64,7 @@ export type PlcRunBody = {
   language: PlcLanguage;
   source?: string;
   model?: PlcModel;
-  cycles: number;
+  cycles?: number;
   cycle_ms: number;
   inputs: PlcInput[];
 };
