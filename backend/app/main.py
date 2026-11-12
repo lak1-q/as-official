@@ -7,16 +7,24 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .db import init_db
 from .reminders import reminder_loop
-from .routers import admin, auth, exams, learning, plc, progress
+from .routers import admin, auth, exams, learning, plc, progress, news
+from .news import news_loop
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     task = asyncio.create_task(reminder_loop()) if settings.reminders_enabled else None
+    news_task = asyncio.create_task(news_loop()) if settings.news_enabled else None
     yield
     if task:
         task.cancel()
+    if news_task:
+        news_task.cancel()
+        try:
+            await news_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="АСУТП: обучение в стиле Duolingo", lifespan=lifespan)
@@ -33,6 +41,7 @@ app.include_router(progress.router)
 app.include_router(plc.router)
 app.include_router(exams.router)
 app.include_router(admin.router)
+app.include_router(news.router)
 
 
 @app.get("/api/health")
