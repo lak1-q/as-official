@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .db import init_db
 from .reminders import reminder_loop
-from .routers import admin, auth, exams, learning, plc, progress, news
+from .routers import admin, assistant, auth, exams, learning, plc, progress, news
 from .news import news_loop
 
 
@@ -42,6 +42,7 @@ app.include_router(plc.router)
 app.include_router(exams.router)
 app.include_router(admin.router)
 app.include_router(news.router)
+app.include_router(assistant.router)
 
 
 @app.get("/api/health")

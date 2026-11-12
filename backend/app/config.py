@@ -31,5 +31,13 @@ class Settings(BaseSettings):
     # годится только для разработки и тестов.
     runner_url: str | None = None
 
+    # Общий ключ ИИ-помощника хранится только на сервере.
+    sharellm_api_key: str | None = None
+    sharellm_base_url: str = "https://sharellm.net/v1"
+    # Точные ID из каталога аккаунта. Для поиска нужна модель с Responses + web_search.
+    sharellm_model: str = ""
+    sharellm_search_model: str = ""
+    sharellm_timeout_seconds: float = 90.0
+
 
 settings = Settings()

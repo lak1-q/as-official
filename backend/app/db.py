@@ -38,8 +38,8 @@ def alembic_config(connection=None):
 def init_db() -> None:
     """Приводит схему базы к последней версии миграций.
 
-    Базы, созданные до появления миграций (через create_all), сначала помечаются ревизией,
-    которой соответствует их схема: 0001 — без курсов, head — уже с курсами (например, в тестах).
+    Базы, созданные через create_all, помечаются последней полностью представленной
+    в них ревизией. Новые таблицы всегда добавляются миграциями.
     """
     from alembic import command
 
@@ -47,5 +47,17 @@ def init_db() -> None:
         tables = set(inspect(conn).get_table_names())
         config = alembic_config(conn)
         if "alembic_version" not in tables and "users" in tables:
-            command.stamp(config, "head" if "courses" in tables else "0001")
+            if "courses" not in tables:
+                revision = "0001"
+            elif "exam_attempts" not in tables:
+                revision = "0002"
+            elif "news_posts" not in tables:
+                revision = "0003"
+            elif "channel" not in {c["name"] for c in inspect(conn).get_columns("news_posts")}:
+                revision = "0004"
+            elif "ai_materials" not in tables:
+                revision = "0005"
+            else:
+                revision = "0006"
+            command.stamp(config, revision)
         command.upgrade(config, "head")

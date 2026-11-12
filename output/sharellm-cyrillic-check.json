@@ -1,0 +1,26 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "results": [
+    {
+      "case": "russian_utf8",
+      "question": "Объясни принцип работы ПИД-регулятора одним предложением.",
+      "http_status": 503,
+      "error": "upstream_http_error",
+      "seconds": 2.25
+    },
+    {
+      "case": "english_utf8",
+      "question": "Explain how a PID controller works in one sentence.",
+      "http_status": 503,
+      "error": "upstream_http_error",
+      "seconds": 0.42
+    },
+    {
+      "case": "russian_escaped",
+      "question": "Объясни принцип работы ПИД-регулятора одним предложением.",
+      "http_status": 503,
+      "error": "upstream_http_error",
+      "seconds": 0.58
+    }
+  ]
+}
