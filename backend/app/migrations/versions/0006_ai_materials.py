@@ -16,6 +16,9 @@ JSON = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 
 
 def upgrade() -> None:
+    # Existing Gdev installations already have this table and personal history.
+    if sa.inspect(op.get_bind()).has_table("ai_materials"):
+        return
     op.create_table(
         "ai_materials",
         sa.Column("id", sa.Integer(), primary_key=True),

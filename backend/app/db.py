@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -46,6 +46,13 @@ def init_db() -> None:
     with engine.begin() as conn:
         tables = set(inspect(conn).get_table_names())
         config = alembic_config(conn)
+        # Gdev originally used revision 0004 for ai_materials, while dev used
+        # the same revision for news_posts. Resume the shared chain at 0003;
+        # migration 0006 preserves the AI table already created by Gdev.
+        if "alembic_version" in tables and "ai_materials" in tables and "news_posts" not in tables:
+            versions = conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
+            if versions == ["0004"]:
+                command.stamp(config, "0003")
         if "alembic_version" not in tables and "users" in tables:
             if "courses" not in tables:
                 revision = "0001"
