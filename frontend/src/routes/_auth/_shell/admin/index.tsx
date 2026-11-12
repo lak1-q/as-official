@@ -28,6 +28,7 @@ function AdminPage() {
   return (
     <div className="grid gap-6">
       <h1 className="text-2xl font-semibold">Админка</h1>
+      <Link to="/admin/news" className="font-medium text-primary underline">Модерация новостей АСУ ТП</Link>
       <Tabs defaultValue="content">
         <TabsList>
           <TabsTrigger value="content">Контент</TabsTrigger>

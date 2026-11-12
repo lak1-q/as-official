@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { Gamepad2, GraduationCap, LibraryBig, Settings, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
+import { Gamepad2, GraduationCap, LibraryBig, Newspaper, Settings, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { useUser } from "@/lib/auth";
 
@@ -8,13 +8,15 @@ export const Route = createFileRoute("/_auth/_shell")({
   component: Shell,
 });
 
-type Item = { to: "/courses" | "/exams" | "/games" | "/playground" | "/settings" | "/admin"; label: string; icon: LucideIcon };
+type Item = { to: "/courses" | "/exams" | "/games" | "/playground" | "/settings" | "/admin" | "/news"; label: string; icon: LucideIcon };
 
 function Shell() {
   const user = useUser();
   const isPlayground = useRouterState({ select: (state) => state.location.pathname === "/playground" });
+  const isNews = useRouterState({ select: (state) => ["/news", "/admin/news"].includes(state.location.pathname.replace(/\/$/, "")) });
   const items: Item[] = [
     { to: "/courses", label: "Курсы", icon: LibraryBig },
+    { to: "/news", label: "Новости АСУ ТП", icon: Newspaper },
     { to: "/exams", label: "Экзамены", icon: GraduationCap },
     { to: "/games", label: "Игры", icon: Gamepad2 },
     { to: "/playground", label: "Песочница", icon: SquareTerminal },
@@ -42,7 +44,7 @@ function Shell() {
         ))}
       </nav>
       <main className={cn("px-4 pt-4 pb-24", isPlayground ? "md:pt-4 md:pr-4 md:pb-4 md:pl-20" : "md:pt-8 md:pr-8 md:pb-10 md:pl-64")} data-testid="content">
-        <div className={cn("mx-auto", isPlayground ? "max-w-[1440px]" : "max-w-2xl")}>
+        <div className={cn("mx-auto", isPlayground || isNews ? "max-w-[1440px]" : "max-w-2xl")}>
           <Brand className="mb-4 block w-fit md:hidden" />
           <Outlet />
         </div>

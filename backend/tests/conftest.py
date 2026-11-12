@@ -6,6 +6,7 @@ from pathlib import Path
 _tmp = tempfile.mkdtemp(prefix="asutp-tests-")
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(_tmp, 'test.db').as_posix()}"
 os.environ["REMINDERS_ENABLED"] = "false"
+os.environ["NEWS_ENABLED"] = "false"
 os.environ["ADMIN_EMAIL"] = "admin@example.com"
 os.environ["SECRET_KEY"] = "test-secret-test-secret-test-secret-1234"
 
