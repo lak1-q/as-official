@@ -37,6 +37,21 @@ class User(Base):
     )
 
 
+class AiMaterial(Base):
+    """Личный конспект и самостоятельный тест; не участвуют в учебном прогрессе."""
+
+    __tablename__ = "ai_materials"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    topic: Mapped[str] = mapped_column(String(1000))
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[dict] = mapped_column(JsonType)
+    sources: Mapped[list] = mapped_column(JsonType)
+    quiz_answers: Mapped[list | None] = mapped_column(JsonType, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Course(Base):
     __tablename__ = "courses"
 

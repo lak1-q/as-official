@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router";
-import { Gamepad2, GraduationCap, LibraryBig, Settings, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
+import { Gamepad2, GraduationCap, LibraryBig, Settings, Sparkles, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { useUser } from "@/lib/auth";
 
@@ -8,13 +8,14 @@ export const Route = createFileRoute("/_auth/_shell")({
   component: Shell,
 });
 
-type Item = { to: "/courses" | "/exams" | "/games" | "/playground" | "/settings" | "/admin"; label: string; icon: LucideIcon };
+type Item = { to: "/courses" | "/exams" | "/assistant" | "/games" | "/playground" | "/settings" | "/admin"; label: string; icon: LucideIcon };
 
 function Shell() {
   const user = useUser();
   const items: Item[] = [
     { to: "/courses", label: "Курсы", icon: LibraryBig },
     { to: "/exams", label: "Экзамены", icon: GraduationCap },
+    { to: "/assistant", label: "ИИ-помощник", icon: Sparkles },
     { to: "/games", label: "Игры", icon: Gamepad2 },
     { to: "/playground", label: "Песочница", icon: SquareTerminal },
     { to: "/settings", label: "Настройки", icon: Settings },

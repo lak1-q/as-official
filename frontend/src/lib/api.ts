@@ -42,14 +42,17 @@ export async function api<T>(path: string, { method = "GET", body }: Options = {
   const headers: Record<string, string> = {};
   const token = tokenStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (body !== undefined) headers["Content-Type"] = "application/json; charset=utf-8";
 
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      // Unicode-последовательности JSON сохраняют кириллицу даже при перекодировке
+      // тела промежуточным сервером. На сервере JSON восстанавливает исходный текст.
+      body: body === undefined ? undefined : JSON.stringify(body).replace(/[\u0080-\uffff]/g,
+        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`),
     });
   } catch {
     throw new ApiError(0, "Нет связи с сервером. Проверьте интернет");

@@ -28,6 +28,11 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-asutp-learn@localhost}
       RUNNER_URL: http://runner:8080
+      SHARELLM_API_KEY: ${SHARELLM_API_KEY:-}
+      SHARELLM_MODEL: ${SHARELLM_MODEL:-}
+      SHARELLM_SEARCH_MODEL: ${SHARELLM_SEARCH_MODEL:-}
+      SHARELLM_BASE_URL: ${SHARELLM_BASE_URL:-https://sharellm.net/v1}
+      SHARELLM_TIMEOUT_SECONDS: ${SHARELLM_TIMEOUT_SECONDS:-90}
     networks: [default, sandbox]
 
   # Запуск кода учеников. Изолирован: своя сеть без выхода в интернет и без доступа к базе,
