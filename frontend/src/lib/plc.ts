@@ -20,36 +20,42 @@ export type PlcInput = { cycle: number; name: string; value: string };
 
 // ---------------------------------------------------------------- LD
 export type LdContact = { var: string; kind: "no" | "nc" | "p" | "n" };
-export type LdCoilKind = "out" | "neg" | "set" | "reset" | "ton" | "tof" | "tp" | "ctu";
-export type LdCoil = { var: string; kind: LdCoilKind; pt?: string; pv?: string; reset?: string };
+export type LdCoilKind = "out" | "neg" | "set" | "reset" | "ton" | "tof" | "tp" | "ctu" | "ctd" | "ctud" | "r_trig" | "f_trig" | "sr" | "rs";
+export type LdCoil = { var: string; kind: LdCoilKind; pt?: string; pv?: string; reset?: string; inputs?: Record<string, string> };
 /** Ступень: последовательные блоки; блок — параллельные ветви; ветвь — последовательные контакты. */
-export type LdRung = { blocks: LdContact[][][]; coil: LdCoil; comment?: string };
-export type LdModel = { variables: PlcVariable[]; rungs: LdRung[] };
+export type LdRung = { blocks: LdContact[][][]; coil: LdCoil; coils?: LdCoil[]; comment?: string };
+export type LdModel = { variables: PlcVariable[]; declarations?: string; rungs: LdRung[] };
 
 // ---------------------------------------------------------------- FBD
 export type FbdNode =
+  | { kind: "ref"; network: string }
   | { kind: "var"; name: string }
   | { kind: "const"; value: string }
   | { kind: "op"; op: string; args: FbdNode[] }
   | { kind: "fb"; type: string; instance: string; inputs: Record<string, FbdNode>; output: string };
-export type FbdModel = { variables: PlcVariable[]; networks: { target: string; expr: FbdNode }[] };
+export type FbdBlockPort = PlcVariable & { defaultExpression?: boolean };
+export type FbdFunctionBlock = { name: string; source: string; inputs: FbdBlockPort[]; outputs: FbdBlockPort[] };
+export type FbdModel = { variables: PlcVariable[]; declarations?: string; autoTypes?: Record<string, string>; functionBlocks?: FbdFunctionBlock[]; networks: { id?: string; target: string; expr: FbdNode; comment?: string }[] };
 
 // ---------------------------------------------------------------- SFC
 export type SfcAction = { qualifier: "N" | "S" | "R" | "P"; var?: string; code?: string };
 export type SfcStep = { name: string; initial?: boolean; actions: SfcAction[] };
 export type SfcTransition = { from: string; to: string; condition: string };
-export type SfcModel = { variables: PlcVariable[]; steps: SfcStep[]; transitions: SfcTransition[] };
+export type SfcModel = { variables: PlcVariable[]; declarations?: string; steps: SfcStep[]; transitions: SfcTransition[] };
 
 export type PlcModel = LdModel | FbdModel | SfcModel;
 
-export type PlcError = { message: string; line: number; col: number; where?: string };
+export type PlcError = { message: string; line: number; col: number; end_line?: number; end_col?: number; where?: string; element_id?: string };
+export type PlcSymbol = { name: string; type: string; constant: boolean; input: boolean; section: string; line: number; address: string };
+export type PlcCheckResult = PlcResult & { variables: PlcSymbol[] };
 export type PlcResult = {
+  variables?: PlcSymbol[];
   ok: boolean;
   errors: PlcError[];
   st: string | null;
   columns?: string[];
   rows?: (string | number | boolean)[][];
-  runtime_error?: { cycle: number | null; line: number; message: string; where?: string } | null;
+  runtime_error?: { cycle: number | null; line: number; message: string; where?: string; element_id?: string } | null;
   timed_out?: boolean;
   duration_ms?: number;
 };
@@ -58,7 +64,7 @@ export type PlcRunBody = {
   language: PlcLanguage;
   source?: string;
   model?: PlcModel;
-  cycles: number;
+  cycles?: number;
   cycle_ms: number;
   inputs: PlcInput[];
 };
@@ -67,14 +73,18 @@ export function usePlcRun() {
   return useMutation({ mutationFn: (body: PlcRunBody) => api<PlcResult>("/plc/run", { method: "POST", body }) });
 }
 
+export function usePlcCheck() {
+  return useMutation({ mutationFn: (body: PlcRunBody) => api<PlcCheckResult>("/plc/check", { method: "POST", body }) });
+}
+
 /** Выходы стандартных блоков — для подсказок в редакторах («T1.Q», «C1.CV»). */
 export const FB_OUTPUTS: Record<string, string[]> = {
   TON: ["Q", "ET"], TOF: ["Q", "ET"], TP: ["Q", "ET"], R_TRIG: ["Q"], F_TRIG: ["Q"],
-  CTU: ["Q", "CV"], CTD: ["Q", "CV"], SR: ["Q1"], RS: ["Q1"],
+  CTU: ["Q", "CV"], CTD: ["Q", "CV"], CTUD: ["QU", "QD", "CV"], SR: ["Q1"], RS: ["Q1"],
 };
 export const FB_INPUTS: Record<string, string[]> = {
   TON: ["IN", "PT"], TOF: ["IN", "PT"], TP: ["IN", "PT"], R_TRIG: ["CLK"], F_TRIG: ["CLK"],
-  CTU: ["CU", "R", "PV"], CTD: ["CD", "LD", "PV"], SR: ["S1", "R"], RS: ["S", "R1"],
+  CTU: ["CU", "R", "PV"], CTD: ["CD", "LD", "PV"], CTUD: ["CU", "CD", "R", "LD", "PV"], SR: ["S1", "R"], RS: ["S", "R1"],
 };
 
 // ================================================================ примеры

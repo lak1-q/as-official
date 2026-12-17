@@ -1,24 +1,71 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
 import { EXAMPLES, variableSuggestions, type LdModel } from "@/lib/plc";
-import { rungToScheme } from "./ld-editor";
+import { LdEditor } from "./ld-editor";
 import { TraceTable } from "./trace-table";
 
-describe("rungToScheme", () => {
-  it("последовательный НЗ-контакт и параллельные ветви самоподхвата", () => {
-    const rung = (EXAMPLES.LD.model as LdModel).rungs[0];
-    const { scheme, values } = rungToScheme(rung);
-    expect(scheme.rung).toEqual(["c0", { parallel: [["c1"], ["c2"]] }, "coil"]);
-    expect(scheme.elements.find((e) => e.id === "e_c0")?.symbol).toBe("nc");
-    expect(scheme.slots).toMatchObject({ c0: "Stop", c1: "Start", c2: "Motor", coil: "Motor" });
-    expect(values.coil).toBe("e_coil");
+vi.mock("@/components/code/code-editor", () => ({ CodeEditor: ({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) => <textarea aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} /> }));
+
+function EditableLd({ onChange }: { onChange?: (model: LdModel) => void }) {
+  const [model, setModel] = useState(() => structuredClone(EXAMPLES.LD.model as LdModel));
+  return <LdEditor value={model} onChange={(next) => { setModel(next); onChange?.(next); }} />;
+}
+
+describe("Редактор LD", () => {
+  it("вставляет контакт на схему и поддерживает отмену", async () => {
+    render(<EditableLd />);
+    await userEvent.click(screen.getByRole("button", { name: /^Контакт Stop,/ }));
+    expect(screen.getByLabelText("Тип элемента")).toHaveValue("nc");
+    await userEvent.click(screen.getByRole("button", { name: "Вставить контакт: Нормально открытый" }));
+    await userEvent.clear(screen.getByLabelText("Имя элемента на схеме"));
+    await userEvent.type(screen.getByLabelText("Имя элемента на схеме"), "Enable{Enter}");
+    expect(screen.getByRole("button", { name: /^Контакт Enable,/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Отменить (Ctrl+Z)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Отменить (Ctrl+Z)" }));
+    expect(screen.queryByRole("button", { name: /^Контакт Enable,/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Контакт \?\?\?,/ })).not.toBeInTheDocument();
   });
 
-  it("подписывает фронты и таймеры", () => {
-    const { scheme } = rungToScheme({ blocks: [[[{ var: "Btn", kind: "p" }, { var: "Ok", kind: "no" }]]], coil: { var: "T1", kind: "ton", pt: "T#2s" } });
-    expect(scheme.rung).toEqual(["c0", "c1", "coil"]);
-    expect(scheme.slots?.c0).toBe("↑ Btn");
-    expect(scheme.slots?.coil).toBe("TON T1 T#2s");
+  it("отображает таймер как блок с выводами и редактирует PT", async () => {
+    const onChange = vi.fn();
+    render(<EditableLd onChange={onChange} />);
+    const block = screen.getByTestId("ld-block-TON");
+    for (const pin of ["IN", "PT", "Q", "ET"]) expect(within(block).getByText(pin, { exact: true })).toBeInTheDocument();
+    expect(within(block).getByText("T#200ms")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "TON T1" }));
+    fireEvent.change(screen.getByLabelText("Вход PT"), { target: { value: "T#2s" } });
+    expect(within(screen.getByTestId("ld-block-TON")).getByText("T#2s")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Тип элемента"), "ctu");
+    expect(onChange.mock.lastCall?.[0].rungs[1].coil.inputs).toEqual({});
+    expect(screen.getByLabelText("Вход PV")).toBeInTheDocument();
+    expect(screen.getByTestId("ld-canvas").querySelector("circle")).toBeNull();
+  });
+
+  it("редактирует элементы через контекстное меню", async () => {
+    render(<EditableLd />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Контакт Start,/ }), { clientX: 100, clientY: 100 });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Параллельная ветвь" }));
+    await userEvent.clear(screen.getByLabelText("Имя элемента на схеме"));
+    await userEvent.type(screen.getByLabelText("Имя элемента на схеме"), "Manual{Enter}");
+    expect(screen.getByRole("button", { name: /^Контакт Manual,/ })).toBeInTheDocument();
+    expect(screen.getAllByTestId("ld-rung")).toHaveLength(3);
+  });
+
+  it("объявляет переменные новых элементов и отменяет объявления вместе со схемой", async () => {
+    const onChange = vi.fn();
+    render(<EditableLd onChange={onChange} />);
+    expect((screen.getByLabelText("Объявления LD") as HTMLTextAreaElement).value).toContain("T1 : TON;");
+    await userEvent.click(screen.getByRole("button", { name: /^Контакт Stop,/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Вставить контакт: Нормально открытый" }));
+    expect(onChange.mock.lastCall?.[0].declarations).toContain("Contact1 : BOOL;");
+    await userEvent.click(screen.getByRole("button", { name: "Отменить (Ctrl+Z)" }));
+    expect(onChange.mock.lastCall?.[0].declarations).toBeUndefined();
+    await userEvent.click(screen.getByRole("button", { name: "Повторить (Ctrl+Y)" }));
+    expect(onChange.mock.lastCall?.[0].declarations).toContain("Contact1 : BOOL;");
+    await userEvent.selectOptions(screen.getByLabelText("Добавить функциональный блок"), "ctu");
+    expect(onChange.mock.lastCall?.[0].declarations).toContain("C1 : CTU;");
   });
 });
 

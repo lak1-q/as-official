@@ -115,7 +115,8 @@ def test_admin_manages_courses(client):
     assert client.delete(f"/api/admin/courses/{course_id}", headers=admin).status_code == 204
     # курс удалён — выбор у пользователя сбрасывается
     assert client.get("/api/me", headers=user).json()["current_course_id"] is None
-    assert [c["slug"] for c in client.get("/api/admin/content", headers=admin).json()["courses"]] == ["asutp", "tau", "circuits", "python"]
+    # в админке видны и экзаменационные курсы (раздел «Экзамены»)
+    assert [c["slug"] for c in client.get("/api/admin/content", headers=admin).json()["courses"]] == ["asutp", "tau", "circuits", "python", "exam-tau", "exam-networks"]
 
 
 @pytest.mark.parametrize(("slug", "lesson_count"), [("tau", 12), ("circuits", 9), ("python", 20)])

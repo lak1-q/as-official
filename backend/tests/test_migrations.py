@@ -45,6 +45,7 @@ def test_empty_database_gets_no_default_course():
     with engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM courses")).scalar() == 0
         assert "current_course_id" in {c["name"] for c in inspect(conn).get_columns("users")}
+        assert "channel" in {c["name"] for c in inspect(conn).get_columns("news_posts")}
 
 
 def test_downgrade_restores_old_schema():

@@ -3,8 +3,8 @@ import type { ChoicePayload } from "@/lib/types";
 import { OptionButton, optionState } from "./option-button";
 import type { ExerciseProps } from "./types";
 
-export function Choice({ payload, locked, result, onChange }: ExerciseProps<ChoicePayload>) {
-  const [selected, setSelected] = useState<string | null>(null);
+export function Choice({ payload, locked, result, onChange, initial }: ExerciseProps<ChoicePayload>) {
+  const [selected, setSelected] = useState<string | null>(typeof initial?.choice === "string" ? initial.choice : null);
 
   const pick = (option: string) => {
     if (locked) return;

@@ -1,29 +1,27 @@
-"""Компилятор Structured Text (МЭК 61131-3) в Python-код для песочницы.
+"""Разбор Structured Text в общую IEC IR и совместимый вход compile_st.
 
 Поддерживается: PROGRAM, FUNCTION, FUNCTION_BLOCK; секции VAR, VAR_INPUT, VAR_OUTPUT, VAR_TEMP, VAR CONSTANT
-(адреса AT %… допускаются и игнорируются); элементарные типы, STRING, ARRAY[a..b] OF …, экземпляры
+(адреса AT %… привязаны к виртуальному образу памяти); TYPE, STRUCT, перечисления, STRING, массивы, экземпляры
 стандартных (TON, CTU…) и пользовательских блоков; операторы :=, IF, CASE, FOR, WHILE, REPEAT, EXIT,
 CONTINUE, RETURN, вызовы функций и блоков; литералы чисел (16#FF, 2#1010, 1_000), REAL, TIME (T#1s500ms),
 строк, TRUE/FALSE. Идентификаторы, как в МЭК, нечувствительны к регистру.
 
-Сгенерированный код опирается на iec_runtime (runtime.py). Каждой строке Python сопоставлена строка ST
-(line_map), чтобы ошибки выполнения показывать в терминах исходной программы.
+Проверка и генерация вынесены в semantic.py и python_backend.py. compile_st
+сохраняет прежний интерфейс компиляции в Python для существующих клиентов.
 """
 import re
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass
 
 from . import runtime as rt
+from .ast import Expression, SourceSpan
 
 SOURCE_LIMIT = 30_000
+TOKEN_LIMIT = 12_000
+NESTING_LIMIT = 80
 
 
-class CompileError(Exception):
-    def __init__(self, message: str, line: int = 0, col: int = 0):
-        super().__init__(message)
-        self.message, self.line, self.col = message, line, col
-
-    def to_dict(self) -> dict:
-        return {"message": self.message, "line": self.line, "col": self.col}
+from .diagnostics import CompileError
 
 
 # ================================================================ лексер
@@ -35,6 +33,7 @@ KEYWORDS = {
     "IF", "THEN", "ELSIF", "ELSE", "END_IF", "CASE", "OF", "END_CASE", "FOR", "TO", "BY", "DO", "END_FOR",
     "WHILE", "END_WHILE", "REPEAT", "UNTIL", "END_REPEAT", "EXIT", "CONTINUE", "RETURN",
     "TRUE", "FALSE", "AND", "OR", "XOR", "NOT", "MOD", "ARRAY",
+    "TYPE", "END_TYPE", "STRUCT", "END_STRUCT",
 }
 OPERATORS = [":=", "=>", "<>", "<=", ">=", "**", "..", "(", ")", "[", "]", ",", ";", ":", ".", "+", "-", "*", "/",
              "=", "<", ">", "&", "#"]
@@ -49,6 +48,7 @@ class Token:
     line: int
     col: int
     text: str = ""
+    type_name: str = ""
 
 
 def parse_time(body: str, line: int, col: int) -> int:
@@ -63,6 +63,8 @@ def parse_time(body: str, line: int, col: int) -> int:
         pos = m.end()
     if pos != len(text) or not text:
         raise CompileError(f"Неверный литерал времени: T#{body}", line, col)
+    if not math.isfinite(total):
+        raise CompileError("Слишком большой литерал времени", line, col)
     return int(-total if negative else total)
 
 
@@ -117,7 +119,7 @@ def tokenize(source: str) -> list[Token]:
             tokens.append(Token("addr", m.group(0), start_line, start_col, m.group(0)))
             advance(m.end())
             continue
-        if ch.isalpha() or ch == "_":
+        if ch.isascii() and ch.isalpha() or ch == "_":
             m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", source[i:])
             word = m.group(0)
             upper = word.upper()
@@ -140,8 +142,27 @@ def tokenize(source: str) -> list[Token]:
                         tokens.append(Token("kw", "TRUE" if bm.group(0).upper() in ("TRUE", "1") else "FALSE", start_line, start_col, text))
                         advance(len(text))
                         continue
-                # INT#5, REAL#1.5 — тип отбрасываем, остаётся число
-                advance(len(word) + 1)
+                if upper not in ELEMENTARY:
+                    raise CompileError(f"Неизвестный тип литерала {upper}", line, col)
+                literal = re.match(r"[-+]?(?:(?:2|8|16)#[0-9A-Fa-f_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)", rest)
+                if not literal:
+                    raise CompileError(f"Неверный литерал {upper}", line, col)
+                inner = tokenize(literal.group(0))
+                node = Parser(inner).parse_expression()
+                if node[0] != "lit" or node[2] not in ("int", "real"):
+                    raise CompileError(f"Неверный литерал {upper}", line, col)
+                value = node[1]
+                if upper in rt.INT_RANGES and (not isinstance(value, int) or not rt.INT_RANGES[upper][0] <= value <= rt.INT_RANGES[upper][1]):
+                    raise CompileError(f"Литерал вне диапазона {upper}", line, col)
+                if upper not in rt.INT_RANGES and upper not in ("REAL", "LREAL"):
+                    raise CompileError(f"Неверный литерал {upper}", line, col)
+                if upper in ("REAL", "LREAL"):
+                    value = float(value)
+                    if not math.isfinite(value):
+                        raise CompileError("Слишком большой вещественный литерал", line, col)
+                text = source[i:i + len(word) + 1 + literal.end()]
+                tokens.append(Token("real" if upper in ("REAL", "LREAL") else "int", value, line, col, text, upper))
+                advance(len(text))
                 continue
             if upper in KEYWORDS:
                 tokens.append(Token("kw", upper, start_line, start_col, word))
@@ -152,7 +173,10 @@ def tokenize(source: str) -> list[Token]:
         if ch.isdigit():
             m = re.match(r"(2|8|16)#([0-9A-Fa-f_]+)", source[i:])
             if m:
-                value = int(m.group(2).replace("_", ""), int(m.group(1)))
+                try:
+                    value = int(m.group(2).replace("_", ""), int(m.group(1)))
+                except ValueError:
+                    raise CompileError("Неверные цифры в литерале с основанием", line, col) from None
                 tokens.append(Token("int", value, start_line, start_col, m.group(0)))
                 advance(m.end())
                 continue
@@ -166,7 +190,10 @@ def tokenize(source: str) -> list[Token]:
                 continue
             clean = text.replace("_", "")
             if m.group(1) or m.group(2):
-                tokens.append(Token("real", float(clean), start_line, start_col, text))
+                value = float(clean)
+                if not math.isfinite(value):
+                    raise CompileError("Слишком большой вещественный литерал", line, col)
+                tokens.append(Token("real", value, start_line, start_col, text))
             else:
                 tokens.append(Token("int", int(clean), start_line, start_col, text))
             advance(len(text))
@@ -178,57 +205,44 @@ def tokenize(source: str) -> list[Token]:
                 break
         else:
             raise CompileError(f"Непонятный символ {ch!r}", line, col)
+    if len(tokens) > TOKEN_LIMIT:
+        raise CompileError("Слишком много токенов в программе", line, col)
+    depth = 0
+    for token in tokens:
+        if token.value in ("(", "[", "IF", "FOR", "WHILE", "REPEAT", "CASE"):
+            depth += 1
+            if depth > NESTING_LIMIT:
+                raise CompileError("Слишком глубокая вложенность программы", token.line, token.col)
+        elif token.value in (")", "]", "END_IF", "END_FOR", "END_WHILE", "END_REPEAT", "END_CASE"):
+            depth = max(0, depth - 1)
     tokens.append(Token("eof", None, line, col, "конец программы"))
     return tokens
 
 
 # ================================================================ дерево разбора
 
-ELEMENTARY = set(rt.INT_RANGES) | {"BOOL", "REAL", "LREAL", "TIME", "STRING"}
-
-
-@dataclass
-class TypeSpec:
-    kind: str  # elem, array, fb
-    name: str = ""
-    low: int = 0
-    high: int = 0
-    elem: "TypeSpec | None" = None
-
-    def label(self) -> str:
-        if self.kind == "array":
-            return f"ARRAY[{self.low}..{self.high}] OF {self.elem.label()}"
-        return self.name
-
-
-@dataclass
-class VarDecl:
-    name: str  # в нижнем регистре: идентификаторы МЭК нечувствительны к регистру
-    type: TypeSpec
-    init: object
-    section: str
-    line: int
-    display: str = ""  # как написано в программе — для таблицы симуляции
-
-
-@dataclass
-class Pou:
-    kind: str  # PROGRAM, FUNCTION, FUNCTION_BLOCK
-    name: str
-    line: int
-    return_type: TypeSpec | None = None
-    vars: list[VarDecl] = field(default_factory=list)
-    body: list = field(default_factory=list)  # операторы ST или инструкции IL
-
-
-# Выражения и операторы — кортежи: ("lit", value, type), ("var", name, line, col), ("member", base, name, line),
-# ("index", base, [exprs], line), ("call", name, [(param|None, expr)], line, outputs), ("un", op, expr),
-# ("bin", op, left, right).
+from .model import ELEMENTARY, TypeSpec, VarDecl, Pou
 
 
 class Parser:
     def __init__(self, tokens: list[Token]):
         self.tokens, self.pos = tokens, 0
+        self.types: dict[str, TypeSpec] = {}
+        self.enum_literals: dict[str, tuple] = {}
+        self.node_count = 0
+
+    def expression(self, kind, *operands, start=None):
+        self.node_count += 1
+        if self.node_count > 10_000:
+            raise self.error("Дерево программы содержит больше 10000 узлов")
+        if start is None:
+            start = next((value for value in operands if isinstance(value, Expression)), self.tokens[max(0, self.pos - 1)])
+        line, col = (start.span.line, start.span.col) if isinstance(start, Expression) else (start.line, start.col)
+        end = self.tokens[max(0, self.pos - 1)]
+        parts = end.text.split("\n")
+        end_line = end.line + len(parts) - 1
+        end_col = end.col + len(end.text) if len(parts) == 1 else len(parts[-1]) + 1
+        return Expression(kind, operands, SourceSpan(line, col, end_line, end_col))
 
     # ---------------------------------------------------------------- служебное
     @property
@@ -276,13 +290,49 @@ class Parser:
     def parse_units(self, il: bool = False) -> list[Pou]:
         units = []
         while self.tok.kind != "eof":
-            if self.is_kw("PROGRAM", "FUNCTION", "FUNCTION_BLOCK"):
+            if self.is_kw("TYPE"):
+                self.parse_types()
+            elif self.is_kw("PROGRAM", "FUNCTION", "FUNCTION_BLOCK"):
                 units.append(self.parse_pou(il))
             else:
                 raise self.error("Ожидалось PROGRAM, FUNCTION или FUNCTION_BLOCK")
         if not any(u.kind == "PROGRAM" for u in units):
             raise CompileError("Нет программы: нужен блок PROGRAM … END_PROGRAM", 1, 1)
         return units
+
+    def parse_types(self):
+        self.next()
+        while not self.is_kw("END_TYPE"):
+            token = self.expect_id("имя типа")
+            name = token.value.upper()
+            if name in self.types or name in ELEMENTARY:
+                raise self.error(f"Тип {name} объявлен дважды", token)
+            self.expect_op(":")
+            if self.is_op("("):
+                self.next()
+                entries, value = [], 0
+                while True:
+                    item = self.expect_id("элемент перечисления")
+                    if self.is_op(":="):
+                        self.next()
+                        value = self.parse_const_int()
+                    if item.value.lower() in self.enum_literals or any(t.value.lower() == item.value.lower() for t, _ in entries):
+                        raise self.error("Имена элементов перечислений должны быть уникальны", item)
+                    entries.append((item, value))
+                    value += 1
+                    if not self.is_op(","):
+                        break
+                    self.next()
+                self.expect_op(")")
+                spec = TypeSpec("enum", name, values=tuple(v for _, v in entries))
+                self.enum_literals.update({t.value.lower(): ("lit", v, spec) for t, v in entries})
+            else:
+                spec = self.parse_type()
+                if spec.kind == "struct":
+                    spec.name = name
+            self.types[name] = spec
+            self.expect_op(";")
+        self.next()
 
     def parse_pou(self, il: bool) -> Pou:
         start = self.next()
@@ -306,7 +356,9 @@ class Parser:
 
     def parse_var_section(self) -> list[VarDecl]:
         section = self.next().value
+        constant = False
         while self.is_kw("CONSTANT", "RETAIN", "NON_RETAIN"):
+            constant = constant or self.tok.value == "CONSTANT"
             self.next()
         decls = []
         while not self.is_kw("END_VAR"):
@@ -314,11 +366,12 @@ class Parser:
             while self.is_op(","):
                 self.next()
                 names.append(self.expect_id("имя переменной"))
+            address = ""
             if self.is_kw("AT"):
                 self.next()
                 if self.tok.kind != "addr":
                     raise self.error("После AT ожидается адрес, например %IX0.0")
-                self.next()
+                address = self.next().value.upper()
             self.expect_op(":")
             type_spec = self.parse_type()
             init = None
@@ -326,7 +379,7 @@ class Parser:
                 self.next()
                 init = self.parse_initializer()
             self.expect_op(";")
-            decls.extend(VarDecl(t.value.lower(), type_spec, init, section, t.line, t.value) for t in names)
+            decls.extend(VarDecl(t.value.lower(), type_spec, init, section, t.line, t.value, constant, address) for t in names)
         self.expect_kw("END_VAR")
         return decls
 
@@ -342,26 +395,56 @@ class Parser:
         return self.parse_expression()
 
     def parse_type(self) -> TypeSpec:
+        if self.is_kw("STRUCT"):
+            self.next()
+            fields = {}
+            while not self.is_kw("END_STRUCT"):
+                names = [self.expect_id("имя поля")]
+                while self.is_op(","):
+                    self.next()
+                    names.append(self.expect_id("имя поля"))
+                self.expect_op(":")
+                spec = self.parse_type()
+                self.expect_op(";")
+                for token in names:
+                    if token.value.lower() in fields:
+                        raise self.error("Поле объявлено дважды", token)
+                    fields[token.value.lower()] = spec
+            self.next()
+            return TypeSpec("struct", "STRUCT", fields=fields)
         if self.is_kw("ARRAY"):
             self.next()
             self.expect_op("[")
-            low = self.parse_const_int()
-            self.expect_op("..")
-            high = self.parse_const_int()
+            bounds = []
+            while True:
+                low = self.parse_const_int()
+                self.expect_op("..")
+                high = self.parse_const_int()
+                if high < low or high - low > 10_000:
+                    raise self.error("Неверные границы массива")
+                bounds.append((low, high))
+                if not self.is_op(","):
+                    break
+                self.next()
             self.expect_op("]")
             self.expect_kw("OF")
             elem = self.parse_type()
-            if high < low or high - low > 10_000:
-                raise self.error("Неверные границы массива")
-            return TypeSpec("array", low=low, high=high, elem=elem)
+            for low, high in reversed(bounds):
+                elem = TypeSpec("array", low=low, high=high, elem=elem)
+            return elem
         token = self.expect_id("тип")
         name = token.value.upper()
+        if name in self.types:
+            return self.types[name]
+        length = None
         if name == "STRING" and self.is_op("["):
             self.next()
-            self.parse_const_int()
+            length = self.parse_const_int()
+            if not 0 <= length <= 10_000:
+                raise self.error("Длина STRING должна быть от 0 до 10000")
             self.expect_op("]")
         if name in ELEMENTARY:
-            return TypeSpec("elem", name)
+            return TypeSpec("elem", name, length=length)
         return TypeSpec("fb", name)  # стандартный или пользовательский блок — проверим при генерации
 
     def parse_const_int(self) -> int:
@@ -521,48 +604,49 @@ class Parser:
         while (self.tok.kind in ("op", "kw")) and self.tok.value in ops:
             op = self.next().value
             right = self.parse_expression(level + 1)
-            left = ("bin", "AND" if op == "&" else op, left, right)
+            left = self.expression("bin", "AND" if op == "&" else op, left, right)
         return left
 
     def parse_power(self):
         base = self.parse_unary()
         if self.is_op("**"):
             self.next()
-            return ("bin", "**", base, self.parse_power())
+            return self.expression("bin", "**", base, self.parse_power())
         return base
 
     def parse_unary(self):
+        token = self.tok
         if self.is_op("-"):
             self.next()
             operand = self.parse_unary()
-            if operand[0] == "lit" and operand[2] in ("int", "real", "time"):
-                return ("lit", -operand[1], operand[2])
-            return ("un", "-", operand)
+            if operand[0] == "lit" and isinstance(operand[2], str) and (operand[2] in ("int", "real", "time") or operand[2] in ELEMENTARY):
+                return self.expression("lit", -operand[1], operand[2], start=token)
+            return self.expression("un", "-", operand, start=token)
         if self.is_op("+"):
             self.next()
             return self.parse_unary()
         if self.is_kw("NOT"):
             self.next()
-            return ("un", "NOT", self.parse_unary())
+            return self.expression("un", "NOT", self.parse_unary(), start=token)
         return self.parse_postfix()
 
     def parse_postfix(self):
         token = self.tok
         if token.kind == "int":
             self.next()
-            return ("lit", token.value, "int")
+            return self.expression("lit", token.value, token.type_name or "int", start=token)
         if token.kind == "real":
             self.next()
-            return ("lit", token.value, "real")
+            return self.expression("lit", token.value, token.type_name or "real", start=token)
         if token.kind == "time":
             self.next()
-            return ("lit", token.value, "time")
+            return self.expression("lit", token.value, "time", start=token)
         if token.kind == "str":
             self.next()
-            return ("lit", token.value, "str")
+            return self.expression("lit", token.value, "str", start=token)
         if self.is_kw("TRUE", "FALSE"):
             self.next()
-            return ("lit", token.value == "TRUE", "bool")
+            return self.expression("lit", token.value == "TRUE", "bool", start=token)
         if self.is_op("("):
             self.next()
             inner = self.parse_expression()
@@ -571,16 +655,18 @@ class Parser:
         if token.kind != "id":
             raise self.error(f"Ожидалось значение, а встретилось «{token.text}»")
         self.next()
-        node = ("var", token.value.lower(), token.line, token.col)
+        if token.value.lower() in self.enum_literals and not self.is_op("("):
+            return self.expression(*self.enum_literals[token.value.lower()], start=token)
+        node = self.expression("var", token.value.lower(), token.line, token.col, start=token)
         while True:
             if self.is_op("("):
                 if node[0] != "var":
                     raise self.error("Вызывать можно только по имени")
-                node = self.parse_call_args(node[1], token.line)
+                node = self.parse_call_args(node[1], token.line, token)
             elif self.is_op("."):
                 self.next()
                 member = self.expect_id("имя выхода блока")
-                node = ("member", node, member.value.lower(), member.line)
+                node = self.expression("member", node, member.value.lower(), member.line, start=token)
             elif self.is_op("["):
                 self.next()
                 idx = [self.parse_expression()]
@@ -588,11 +674,11 @@ class Parser:
                     self.next()
                     idx.append(self.parse_expression())
                 self.expect_op("]")
-                node = ("index", node, idx, token.line)
+                node = self.expression("index", node, idx, token.line, start=token)
             else:
                 return node
 
-    def parse_call_args(self, name: str, line: int):
+    def parse_call_args(self, name: str, line: int, start=None):
         self.expect_op("(")
         args, outputs = [], []
         while not self.is_op(")"):
@@ -608,427 +694,61 @@ class Parser:
             if not self.is_op(")"):
                 self.expect_op(",")
         self.expect_op(")")
-        return ("call", name, args, line, outputs)
+        return self.expression("call", name, args, line, outputs, start=start)
 
 
 # ================================================================ генерация Python
 
-STD_FUNCTIONS = {
-    "ABS", "SQRT", "LN", "LOG", "EXP", "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "TRUNC", "MIN", "MAX",
-    "LIMIT", "SEL", "MUX", "MOVE", "LEN", "CONCAT", "LEFT", "RIGHT", "MID", "NOW",
-}
-STD_PARAMS = {"LIMIT": ["mn", "in", "mx"], "SEL": ["g", "in0", "in1"], "LEFT": ["in", "l"], "RIGHT": ["in", "l"], "MID": ["in", "l", "p"]}
-FB_MEMBERS = {
-    "TON": {"in": "BOOL", "pt": "TIME", "q": "BOOL", "et": "TIME"},
-    "TOF": {"in": "BOOL", "pt": "TIME", "q": "BOOL", "et": "TIME"},
-    "TP": {"in": "BOOL", "pt": "TIME", "q": "BOOL", "et": "TIME"},
-    "R_TRIG": {"clk": "BOOL", "q": "BOOL"}, "F_TRIG": {"clk": "BOOL", "q": "BOOL"},
-    "CTU": {"cu": "BOOL", "r": "BOOL", "pv": "INT", "q": "BOOL", "cv": "INT"},
-    "CTD": {"cd": "BOOL", "ld": "BOOL", "pv": "INT", "q": "BOOL", "cv": "INT"},
-    "CTUD": {"cu": "BOOL", "cd": "BOOL", "r": "BOOL", "ld": "BOOL", "pv": "INT", "qu": "BOOL", "qd": "BOOL", "cv": "INT"},
-    "SR": {"s1": "BOOL", "r": "BOOL", "q1": "BOOL"}, "RS": {"s": "BOOL", "r1": "BOOL", "q1": "BOOL"},
-}
-CONVERSION = re.compile(r"^([A-Z]+)_TO_([A-Z]+)$")
-PY_OPS = {"=": "==", "<>": "!=", "<": "<", ">": ">", "<=": "<=", ">=": ">=", "+": "+", "-": "-", "*": "*"}
-RT_OPS = {"OR": "rt.or_", "XOR": "rt.xor", "AND": "rt.and_", "/": "rt.div", "MOD": "rt.mod", "**": "rt.power"}
-
-
-@dataclass
-class Symbol:
-    py: str  # выражение Python для доступа
-    type: TypeSpec
-
-
-@dataclass
-class TraceColumn:
-    label: str
-    expr: str  # выражение от экземпляра программы «p»
-    type: str
-
-
-@dataclass
-class Compiled:
-    code: str
-    line_map: dict[int, int]
-    program: str
-    columns: list[TraceColumn]
-    variables: dict[str, str]  # имя переменной программы → тип (для входов)
-
-
-class Generator:
-    def __init__(self, units: list[Pou]):
-        self.units = units
-        self.lines: list[str] = ["import iec_runtime as rt", ""]
-        self.line_map: dict[int, int] = {}
-        self.functions = {u.name.upper(): u for u in units if u.kind == "FUNCTION"}
-        self.blocks = {u.name.upper(): u for u in units if u.kind == "FUNCTION_BLOCK"}
-        self.temp = 0
-        self.loops: list[str | None] = []  # код приращения для CONTINUE во FOR
-
-    def emit(self, text: str, indent: int, st_line: int = 0) -> None:
-        self.lines.append("    " * indent + text)
-        if st_line:
-            self.line_map[len(self.lines)] = st_line
-
-    def fresh(self) -> str:
-        self.temp += 1
-        return f"_t{self.temp}"
-
-    # ---------------------------------------------------------------- типы и переменные
-    def check_type(self, spec: TypeSpec, line: int) -> None:
-        if spec.kind == "array":
-            self.check_type(spec.elem, line)
-            if spec.elem.kind == "fb":
-                raise CompileError("Массивы функциональных блоков не поддерживаются", line)
-        elif spec.kind == "fb" and spec.name not in rt.STANDARD_FBS and spec.name not in self.blocks:
-            raise CompileError(f"Неизвестный тип {spec.name}", line)
-
-    def initial(self, spec: TypeSpec, init, scope: dict, line: int) -> str:
-        if spec.kind == "fb":
-            if init is not None:
-                raise CompileError("Экземпляру блока нельзя задать начальное значение", line)
-            return f"rt.{spec.name}()" if spec.name in rt.STANDARD_FBS else f"FB_{spec.name}()"
-        if spec.kind == "array":
-            size = spec.high - spec.low + 1
-            if init is None:
-                return f"[{self.initial(spec.elem, None, scope, line)} for _ in range({size})]"
-            if init[0] != "list":
-                raise CompileError("Массив инициализируется списком в квадратных скобках", line)
-            items = [self.wrapped(self.expr(e, scope), spec.elem) for e in init[1]]
-            if len(items) > size:
-                raise CompileError("В инициализаторе больше элементов, чем в массиве", line)
-            items += [self.initial(spec.elem, None, scope, line)] * (size - len(items))
-            return "[" + ", ".join(items) + "]"
-        if init is None:
-            return repr(rt.default(spec.name))
-        if init[0] == "list":
-            raise CompileError("Список значений допустим только для массива", line)
-        return self.wrapped(self.expr(init, scope), spec)
-
-    @staticmethod
-    def wrapped(code: str, spec: TypeSpec | None) -> str:
-        if spec is None or spec.kind != "elem":
-            return code
-        return f"rt.wrap({code}, {spec.name!r})"
-
-    def declare(self, pou: Pou, prefix: str) -> dict[str, Symbol]:
-        scope: dict[str, Symbol] = {}
-        for decl in pou.vars:
-            if decl.name in scope:
-                raise CompileError(f"Переменная {decl.name} объявлена дважды", decl.line)
-            self.check_type(decl.type, decl.line)
-            scope[decl.name] = Symbol(f"{prefix}v_{decl.name}", decl.type)
-        return scope
-
-    # ---------------------------------------------------------------- единицы
-    def generate(self) -> Compiled:
-        for name, block in self.blocks.items():
-            self.gen_block(block)
-        for function in self.functions.values():
-            self.gen_function(function)
-        programs = [u for u in self.units if u.kind == "PROGRAM"]
-        if len(programs) > 1:
-            raise CompileError("Программа должна быть одна", programs[1].line)
-        program = programs[0]
-        self.gen_class(program, f"P_{program.name}", base="object", method="scan")
-        columns, variables = [], {}
-        for decl in program.vars:
-            if decl.name.startswith("_"):
-                continue  # служебные переменные (детекторы фронтов, флаги SFC) в таблицу не выводим
-            spec = decl.type
-            label = decl.display or decl.name
-            if spec.kind == "elem":
-                columns.append(TraceColumn(label, f"p.v_{decl.name}", spec.name))
-                variables[decl.name] = spec.name
-            elif spec.kind == "array":
-                columns.append(TraceColumn(label, f"p.v_{decl.name}", "ARRAY"))
-            elif spec.name in rt.FB_OUTPUTS:
-                for out in rt.FB_OUTPUTS[spec.name]:
-                    columns.append(TraceColumn(f"{label}.{out.upper()}", f"p.v_{decl.name}.v_{out}", FB_MEMBERS[spec.name][out]))
-            else:
-                for inner in self.blocks[spec.name].vars:
-                    if inner.section == "VAR_OUTPUT" and inner.type.kind == "elem":
-                        columns.append(TraceColumn(f"{label}.{inner.display or inner.name}", f"p.v_{decl.name}.v_{inner.name}", inner.type.name))
-        return Compiled("\n".join(self.lines) + "\n", self.line_map, program.name, columns, variables)
-
-    def gen_class(self, pou: Pou, class_name: str, base: str, method: str) -> dict[str, Symbol]:
-        scope = self.declare(pou, "s.")
-        init_scope = {k: Symbol(v.py.replace("s.", "self.", 1), v.type) for k, v in scope.items()}
-        self.emit(f"class {class_name}({base}):", 0, pou.line)
-        self.emit("def __init__(self):", 1)
-        for decl in pou.vars:
-            self.emit(f"self.v_{decl.name} = {self.initial(decl.type, decl.init, init_scope, decl.line)}", 2, decl.line)
-        self.emit("pass", 2)
-        self.emit("", 0)
-        self.emit(f"def {method}(self):", 1)
-        self.emit("s = self", 2)
-        # Временные переменные (VAR_TEMP) обнуляются в начале каждого вызова.
-        for decl in pou.vars:
-            if decl.section == "VAR_TEMP":
-                self.emit(f"s.v_{decl.name} = {self.initial(decl.type, decl.init, scope, decl.line)}", 2, decl.line)
-        self.statements(pou.body, scope, 2, pou)
-        self.emit("return", 2)
-        self.emit("", 0)
-        return scope
-
-    def gen_block(self, pou: Pou) -> None:
-        self.gen_class(pou, f"FB_{pou.name.upper()}", base="rt.FunctionBlock", method="body")
-
-    def gen_function(self, pou: Pou) -> None:
-        name = pou.name.lower()
-        scope = {decl.name: Symbol(f"v_{decl.name}", decl.type) for decl in pou.vars}
-        if name in scope:
-            raise CompileError("Имя переменной совпадает с именем функции", pou.line)
-        scope[name] = Symbol(f"v_{name}", pou.return_type)
-        inputs = [d for d in pou.vars if d.section == "VAR_INPUT"]
-        params = ", ".join(f"v_{d.name}=None" for d in inputs)
-        self.emit(f"def F_{pou.name.upper()}({params}):", 0, pou.line)
-        for d in inputs:
-            self.emit(f"v_{d.name} = {self.initial(d.type, d.init, scope, d.line)} if v_{d.name} is None else {self.wrapped(f'v_{d.name}', d.type)}", 1, d.line)
-        for d in pou.vars:
-            if d.section != "VAR_INPUT":
-                self.check_type(d.type, d.line)
-                self.emit(f"v_{d.name} = {self.initial(d.type, d.init, scope, d.line)}", 1, d.line)
-        self.emit(f"v_{name} = {self.initial(pou.return_type, None, scope, pou.line)}", 1)
-        self.statements(pou.body, scope, 1, pou)
-        self.emit(f"return v_{name}", 1)
-        self.emit("", 0)
-
-    # ---------------------------------------------------------------- операторы
-    def statements(self, stmts: list, scope: dict, indent: int, pou: Pou) -> None:
-        if not stmts:
-            self.emit("pass", indent)
-        for stmt in stmts:
-            self.statement(stmt, scope, indent, pou)
-
-    def statement(self, stmt, scope: dict, indent: int, pou: Pou) -> None:
-        kind, line = stmt[0], stmt[-1]
-        if kind == "assign":
-            target, spec = self.lvalue(stmt[1], scope)
-            self.emit(f"{target} = {self.wrapped(self.expr(stmt[2], scope), spec)}", indent, line)
-        elif kind == "if":
-            for i, (cond, body) in enumerate(stmt[1]):
-                self.emit(f"{'if' if i == 0 else 'elif'} {self.expr(cond, scope)}:", indent, line)
-                self.statements(body, scope, indent + 1, pou)
-            if stmt[2]:
-                self.emit("else:", indent, line)
-                self.statements(stmt[2], scope, indent + 1, pou)
-        elif kind == "case":
-            temp = self.fresh()
-            self.emit(f"{temp} = {self.expr(stmt[1], scope)}", indent, line)
-            for i, (labels, body) in enumerate(stmt[2]):
-                conds = []
-                for label in labels:
-                    if label[0] == "value":
-                        conds.append(f"{temp} == {self.expr(label[1], scope)}")
-                    else:
-                        conds.append(f"{self.expr(label[1], scope)} <= {temp} <= {self.expr(label[2], scope)}")
-                self.emit(f"{'if' if i == 0 else 'elif'} {' or '.join(conds)}:", indent, line)
-                self.statements(body, scope, indent + 1, pou)
-            if stmt[3]:
-                self.emit("else:" if stmt[2] else "if True:", indent, line)
-                self.statements(stmt[3], scope, indent + 1, pou)
-        elif kind == "for":
-            var, spec = self.lvalue(stmt[1], scope)
-            if spec is None or spec.kind != "elem" or spec.name not in rt.INT_RANGES:
-                raise CompileError("Переменная цикла FOR должна быть целой", line)
-            end, step = self.fresh(), self.fresh()
-            self.emit(f"{var} = {self.wrapped(self.expr(stmt[2], scope), spec)}", indent, line)
-            self.emit(f"{end} = {self.expr(stmt[3], scope)}", indent, line)
-            self.emit(f"{step} = {self.expr(stmt[4], scope) if stmt[4] else '1'}", indent, line)
-            self.emit(f"if {step} == 0: raise rt.IecError('Шаг цикла FOR равен нулю')", indent, line)
-            self.emit(f"while ({var} <= {end}) if {step} > 0 else ({var} >= {end}):", indent, line)
-            increment = f"{var} = {var} + {step}"
-            self.loops.append(increment)
-            self.statements(stmt[5], scope, indent + 1, pou)
-            self.loops.pop()
-            self.emit(increment, indent + 1, line)
-        elif kind == "while":
-            self.emit(f"while {self.expr(stmt[1], scope)}:", indent, line)
-            self.loops.append(None)
-            self.statements(stmt[2], scope, indent + 1, pou)
-            self.loops.pop()
-        elif kind == "repeat":
-            self.emit("while True:", indent, line)
-            self.loops.append(None)
-            self.statements(stmt[1], scope, indent + 1, pou)
-            self.loops.pop()
-            self.emit(f"if {self.expr(stmt[2], scope)}: break", indent + 1, line)
-        elif kind == "exit":
-            if not self.loops:
-                raise CompileError("EXIT вне цикла", line)
-            self.emit("break", indent, line)
-        elif kind == "continue":
-            if not self.loops:
-                raise CompileError("CONTINUE вне цикла", line)
-            if self.loops[-1]:
-                self.emit(self.loops[-1], indent, line)
-            self.emit("continue", indent, line)
-        elif kind == "return":
-            self.emit(f"return v_{pou.name.lower()}" if pou.kind == "FUNCTION" else "return", indent, line)
-        elif kind == "callstmt":
-            self.call_statement(stmt[1], scope, indent, line)
-        elif kind == "il_block":
-            from .il_compiler import generate_il
-
-            generate_il(self, stmt, scope, indent)
-        else:  # pragma: no cover — парсер других не создаёт
-            raise CompileError(f"Неизвестный оператор {kind}", line)
-
-    def call_statement(self, call, scope: dict, indent: int, line: int) -> None:
-        _, name, args, _, outputs = call
-        symbol = scope.get(name)
-        if symbol and symbol.type.kind == "fb":
-            members = self.fb_members(symbol.type, line)
-            parts = []
-            for param, value in args:
-                if param is None:
-                    raise CompileError("Входы блока передаются по имени: T1(IN := x, PT := T#1s)", line)
-                if param not in members:
-                    raise CompileError(f"У блока {symbol.type.name} нет входа {param.upper()}", line)
-                parts.append(f"v_{param}={self.wrapped(self.expr(value, scope), TypeSpec('elem', members[param]))}")
-            self.emit(f"{symbol.py}({', '.join(parts)})", indent, line)
-            for param, target in outputs:
-                if param not in members:
-                    raise CompileError(f"У блока {symbol.type.name} нет выхода {param.upper()}", line)
-                lhs, spec = self.lvalue(target, scope)
-                self.emit(f"{lhs} = {self.wrapped(f'{symbol.py}.v_{param}', spec)}", indent, line)
-            return
-        if outputs:
-            raise CompileError("Выходы «=>» есть только у функциональных блоков", line)
-        self.emit(self.expr(call, scope), indent, line)
-
-    def fb_members(self, spec: TypeSpec, line: int) -> dict[str, str]:
-        if spec.name in FB_MEMBERS:
-            return FB_MEMBERS[spec.name]
-        block = self.blocks.get(spec.name)
-        if block is None:
-            raise CompileError(f"Неизвестный блок {spec.name}", line)
-        return {d.name: (d.type.name if d.type.kind == "elem" else "ANY") for d in block.vars if d.section in ("VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT")}
-
-    def lvalue(self, node, scope: dict) -> tuple[str, TypeSpec | None]:
-        kind = node[0]
-        if kind == "var":
-            symbol = scope.get(node[1])
-            if symbol is None:
-                raise CompileError(f"Переменная {node[1]} не объявлена", node[2], node[3])
-            if symbol.type.kind == "fb":
-                raise CompileError(f"{node[1]} — экземпляр блока, ему нельзя присвоить значение", node[2], node[3])
-            return symbol.py, symbol.type
-        if kind == "index":
-            return self.index_expr(node, scope)
-        if kind == "member":
-            code, spec = self.member_expr(node, scope)
-            return code, spec
-        raise CompileError("Слева от «:=» должна быть переменная", node[-1] if isinstance(node[-1], int) else 0)
-
-    # ---------------------------------------------------------------- выражения
-    def index_expr(self, node, scope: dict) -> tuple[str, TypeSpec]:
-        if node[1][0] == "var" and node[1][1] not in scope:
-            raise CompileError(f"Переменная {node[1][1]} не объявлена", node[1][2], node[1][3])
-        base, spec = self.lvalue(node[1], scope)
-        if spec is None or spec.kind != "array":
-            raise CompileError("Индекс можно брать только у массива", node[3])
-        if len(node[2]) != 1:
-            raise CompileError("Поддерживаются только одномерные массивы", node[3])
-        return f"{base}[rt.index({self.expr(node[2][0], scope)}, {spec.low}, {spec.high})]", spec.elem
-
-    def member_expr(self, node, scope: dict) -> tuple[str, TypeSpec]:
-        base = node[1]
-        if base[0] != "var" or base[1] not in scope:
-            raise CompileError("Обращение через точку — только к выходам экземпляра блока", node[3])
-        symbol = scope[base[1]]
-        if symbol.type.kind != "fb":
-            raise CompileError(f"{base[1]} — не функциональный блок", node[3])
-        members = self.fb_members(symbol.type, node[3])
-        if node[2] not in members:
-            raise CompileError(f"У блока {symbol.type.name} нет входа или выхода {node[2].upper()}", node[3])
-        member_type = members[node[2]]
-        return f"{symbol.py}.v_{node[2]}", TypeSpec("elem", member_type) if member_type in ELEMENTARY else None
-
-    def expr(self, node, scope: dict) -> str:
-        kind = node[0]
-        if kind == "lit":
-            return repr(node[1])
-        if kind == "var":
-            symbol = scope.get(node[1])
-            if symbol is None:
-                raise CompileError(f"Переменная {node[1]} не объявлена", node[2], node[3])
-            return symbol.py
-        if kind == "member":
-            return self.member_expr(node, scope)[0]
-        if kind == "index":
-            return self.index_expr(node, scope)[0]
-        if kind == "un":
-            inner = self.expr(node[2], scope)
-            return f"rt.not_({inner})" if node[1] == "NOT" else f"(-{inner})"
-        if kind == "bin":
-            left, right = self.expr(node[2], scope), self.expr(node[3], scope)
-            if node[1] in RT_OPS:
-                return f"{RT_OPS[node[1]]}({left}, {right})"
-            return f"({left} {PY_OPS[node[1]]} {right})"
-        if kind == "call":
-            return self.call_expr(node, scope)
-        raise CompileError(f"Неизвестное выражение {kind}")  # pragma: no cover
-
-    def call_expr(self, node, scope: dict) -> str:
-        _, name, args, line, outputs = node
-        upper = name.upper()
-        if name in scope and scope[name].type.kind == "fb":
-            raise CompileError(f"Блок {name} вызывается отдельным оператором: {name}(…);", line)
-        if outputs:
-            raise CompileError("Выходы «=>» есть только у функциональных блоков", line)
-        values = self.ordered_args(upper, args, line, scope)
-        joined = ", ".join(values)
-        if upper in STD_FUNCTIONS:
-            return f"rt.{upper}({joined})"
-        conversion = CONVERSION.match(upper)
-        if conversion:
-            target = conversion.group(2)
-            if target not in ELEMENTARY or len(values) != 1:
-                raise CompileError(f"Неверное преобразование {upper}", line)
-            return f"rt.CONV({joined}, {target!r})"
-        if upper in self.functions:
-            return f"F_{upper}({joined})"
-        raise CompileError(f"Неизвестная функция {upper}", line)
-
-    def ordered_args(self, upper: str, args: list, line: int, scope: dict) -> list[str]:
-        if all(param is None for param, _ in args):
-            return [self.expr(value, scope) for _, value in args]
-        if upper in self.functions:
-            order = [d.name for d in self.functions[upper].vars if d.section == "VAR_INPUT"]
-        else:
-            order = STD_PARAMS.get(upper)
-        if not order:
-            raise CompileError(f"У функции {upper} аргументы передаются по порядку, без имён", line)
-        named = {param: value for param, value in args if param}
-        unknown = set(named) - set(order)
-        if unknown:
-            raise CompileError(f"У функции {upper} нет параметра {sorted(unknown)[0].upper()}", line)
-        if upper in self.functions:
-            return [f"v_{p}={self.expr(named[p], scope)}" for p in order if p in named]
-        missing = [p for p in order if p not in named]
-        if missing:
-            raise CompileError(f"Не задан параметр {missing[0].upper()} функции {upper}", line)
-        return [self.expr(named[p], scope) for p in order]
+from .library import STD_FUNCTIONS, STD_PARAMS, FB_MEMBERS, CONVERSION
+from .python_backend import Generator, Compiled
 
 
 def compile_st(source: str, il: bool = False) -> Compiled:
-    units = Parser(tokenize(source)).parse_units(il=il)
+    try:
+        return _compile_st(source, il)
+    except RecursionError:
+        raise CompileError("Слишком глубокая вложенность программы") from None
+    except (ValueError, OverflowError):
+        raise CompileError("Неверный или слишком большой числовой литерал") from None
+    except SyntaxError as exc:
+        raise CompileError("Не удалось скомпилировать конструкцию программы", getattr(exc, "lineno", 0)) from None
+
+
+def _compile_st(source: str, il: bool = False) -> Compiled:
+    from .compiler import emit_python
+    return emit_python(parse_st(source, il))
+
+
+def parse_st(source: str, il: bool = False):
+    from .ir import Module, normalize_module
+    parser = Parser(tokenize(source))
+    units = parser.parse_units(il=il)
     names = [u.name.upper() for u in units]
     if len(set(names)) != len(names):
         raise CompileError("Имена программ, функций и блоков должны быть разными")
-    generator = Generator(units)
-    compiled = generator.generate()
-    compile(compiled.code, "program.py", "exec")  # самопроверка: сгенерированный код синтаксически верен
-    return compiled
+    for unit in units:
+        for decl in unit.vars:
+            if decl.name in parser.enum_literals:
+                raise CompileError("Имя переменной совпадает с элементом перечисления", decl.line)
+    return normalize_module(Module(units, parser.enum_literals, "IL" if il else "ST"))
 
 
 def parse_value(text: str, type_name: str):
     """Значение входа из таблицы симуляции: литерал МЭК (TRUE, 5, 1.5, T#2s, 'текст')."""
-    tokens = tokenize(text.strip() or "0")
-    parser = Parser(tokens)
-    node = parser.parse_expression()
+    from .semantic import compatible
+
+    try:
+        tokens = tokenize(text.strip() or "0")
+        parser = Parser(tokens)
+        node = parser.parse_expression()
+    except (ValueError, OverflowError, RecursionError):
+        raise CompileError("Неверный или слишком большой литерал входа") from None
     if parser.tok.kind != "eof" or node[0] != "lit":
         raise CompileError(f"Ожидалось значение, например TRUE, 5, 1.5 или T#2s, а не «{text}»")
-    return rt.wrap(node[1], type_name)
+    literal_type = {"int": "DINT", "real": "LREAL", "str": "STRING", "time": "TIME", "bool": "BOOL"}.get(node[2], node[2])
+    if not compatible(TypeSpec("elem", type_name), TypeSpec("elem", literal_type)):
+        raise CompileError(f"Тип входа {literal_type} не соответствует {type_name}")
+    try:
+        return rt.wrap(node[1], type_name)
+    except (ValueError, OverflowError, rt.IecError):
+        raise CompileError(f"Нельзя представить вход как {type_name}") from None

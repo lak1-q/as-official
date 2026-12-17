@@ -11,6 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import sandbox
+from .plc_sessions import sessions
 
 MAX_PARALLEL = int(os.environ.get("RUNNER_PARALLEL", "4"))
 MAX_BODY = 400_000
@@ -19,7 +20,7 @@ FILE_LIMIT = 120_000
 _slots = threading.BoundedSemaphore(MAX_PARALLEL)
 
 
-def validate(data: object) -> tuple[dict[str, str], str, str]:
+def validate(data: object, file_limit: int = FILE_LIMIT) -> tuple[dict[str, str], str, str]:
     """Проверяет запрос; возвращает (files, entry, stdin) или бросает ValueError."""
     if not isinstance(data, dict):
         raise ValueError("Ожидается JSON-объект")
@@ -29,7 +30,7 @@ def validate(data: object) -> tuple[dict[str, str], str, str]:
     for name, text in files.items():
         if not (isinstance(name, str) and name.endswith(".py") and name.replace(".py", "").isidentifier()):
             raise ValueError(f"Недопустимое имя файла: {name!r}")
-        if not isinstance(text, str) or len(text) > FILE_LIMIT:
+        if not isinstance(text, str) or len(text) > file_limit:
             raise ValueError("Слишком длинный код")
     if entry not in files:
         raise ValueError("entry должен быть одним из files")
@@ -54,15 +55,29 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(404, {"detail": "Не найдено"})
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path != "/run":
+        if self.path not in ("/run", "/sessions", "/sessions/command"):
             return self._reply(404, {"detail": "Не найдено"})
-        length = int(self.headers.get("Content-Length") or 0)
-        if not 0 < length <= MAX_BODY:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._reply(422, {"detail": "Неверная длина запроса"})
+        if not 0 < length <= (3_000_000 if self.path == "/sessions" else MAX_BODY):
             return self._reply(413, {"detail": "Слишком большой запрос"})
         try:
-            files, entry, stdin = validate(json.loads(self.rfile.read(length)))
+            data = json.loads(self.rfile.read(length))
+            if self.path == "/sessions/command":
+                if not isinstance(data, dict):
+                    raise ValueError("Ожидается объект")
+                return self._reply(200, sessions.request(data.get("session_id"), data.get("command"), data.get("writes")))
+            files, entry, stdin = validate(data, 2_000_000 if self.path == "/sessions" else FILE_LIMIT)
+            if self.path == "/sessions":
+                if entry != "main.py":
+                    raise ValueError("Точка входа сессии — main.py")
+                return self._reply(200, sessions.create(files, data.get("cycle_ms")))
         except (ValueError, json.JSONDecodeError) as exc:
             return self._reply(422, {"detail": str(exc)})
+        except (RuntimeError, OSError) as exc:
+            return self._reply(503, {"detail": str(exc)})
         # Ограничиваем одновременные запуски: лишние ждут недолго, потом получают «занято».
         if not _slots.acquire(timeout=10):
             return self._reply(503, {"detail": "Сервер запуска перегружен, попробуйте ещё раз"})

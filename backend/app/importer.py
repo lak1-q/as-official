@@ -78,6 +78,7 @@ def _upsert_course(db: Session, c: dict, publish: bool) -> Course:
         db.add(course)
     course.number, course.title = c["number"], c["title"]
     course.description = c.get("description", "")
+    course.kind = c.get("kind", "course")
     if publish:
         course.status = "published"
     db.flush()
@@ -146,6 +147,7 @@ def export_content(db: Session) -> dict:
                 "number": c.number,
                 "title": c.title,
                 "description": c.description,
+                "kind": c.kind,
                 "status": c.status,
                 "sections": [
                     {

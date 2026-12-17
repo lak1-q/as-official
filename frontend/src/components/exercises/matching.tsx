@@ -3,9 +3,9 @@ import type { MatchingPayload } from "@/lib/types";
 import { OptionButton, PAIR_COLORS, type OptionState } from "./option-button";
 import type { ExerciseProps } from "./types";
 
-export function Matching({ payload, locked, result, onChange }: ExerciseProps<MatchingPayload>) {
-  const [pairs, setPairs] = useState<Record<string, string>>({});
-  const [order, setOrder] = useState<string[]>([]); // порядок создания пар — для цвета
+export function Matching({ payload, locked, result, onChange, initial }: ExerciseProps<MatchingPayload>) {
+  const [pairs, setPairs] = useState<Record<string, string>>(() => (initial?.pairs as Record<string, string> | undefined) ?? {});
+  const [order, setOrder] = useState<string[]>(() => Object.keys(pairs)); // порядок создания пар — для цвета
   const [activeLeft, setActiveLeft] = useState<string | null>(null);
 
   useEffect(() => {

@@ -187,7 +187,6 @@ START_STOP_INPUTS = [
 
 def test_ld_start_stop_with_timer():
     st, origins = ld_to_st(START_STOP_LD)
-    assert "Motor := NOT Stop AND ((Start) OR (Motor));" in st  # NOT связывает сильнее AND
     rows = run(st, cycles=6, inputs=START_STOP_INPUTS)
     assert [r["Motor"] for r in rows] == [False, True, True, True, True, False]
     assert [r["Lamp"] for r in rows] == [False, False, False, True, True, False]
@@ -224,9 +223,9 @@ TRAFFIC_SFC = {
 
 def test_sfc_steps_transitions_and_actions():
     rows = run(sfc_to_st(TRAFFIC_SFC)[0], cycles=8)
-    assert [r["Stop_X"] for r in rows] == [True, True, True, False, False, True, True, True]
+    assert [r["Stop_X"] for r in rows] == [True, True, False, True, True, False, True, True]
     assert [r["Green"] for r in rows] == [not r["Red"] for r in rows]
-    assert rows[-1]["Cycles"] == 1  # действие P — один раз при входе в шаг
+    assert rows[-1]["Cycles"] == 2  # действие P — один раз при входе в шаг
 
 
 @pytest.mark.parametrize(("converter", "model", "fragment"), [

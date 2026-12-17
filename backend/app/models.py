@@ -14,6 +14,20 @@ from .db import Base
 JsonType = JSON().with_variant(JSONB(), "postgresql")
 
 
+class NewsPost(Base):
+    __tablename__ = "news_posts"
+    __table_args__ = (UniqueConstraint("channel", "source_id", name="uq_news_channel_source"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    channel: Mapped[str] = mapped_column(String(64), default="sandbox_ru", server_default="sandbox_ru")
+    source_id: Mapped[int] = mapped_column(Integer)
+    source_url: Mapped[str] = mapped_column(String(255))
+    text: Mapped[str] = mapped_column(Text)
+    source_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -46,6 +60,8 @@ class Course(Base):
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | published | archived
+    # course — обычный курс; exam — курс тестов для подготовки к экзамену (раздел «Экзамены», routers/exams.py)
+    kind: Mapped[str] = mapped_column(String(16), default="course", server_default="course")
 
     sections: Mapped[list["Section"]] = relationship(
         back_populates="course", order_by="Section.number", cascade="all, delete-orphan"

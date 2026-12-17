@@ -25,6 +25,16 @@ export function MiniInput({ className, ...props }: ComponentProps<"input">) {
   );
 }
 
+/** Commit names on blur/Enter, avoiding declarations for every typed prefix. */
+export function NameInput({ value, onCommit, ...props }: Omit<ComponentProps<"input">, "value" | "onChange" | "defaultValue"> & { value: string; onCommit: (value: string) => void }) {
+  return <MiniInput key={value} {...props} defaultValue={value}
+    onBlur={(event) => { const next = event.target.value.trim(); if (next !== value) onCommit(next); }}
+    onKeyDown={(event) => {
+      if (event.key === "Escape") { event.currentTarget.value = value; event.currentTarget.blur(); }
+      if (event.key === "Enter") event.currentTarget.blur();
+    }} />;
+}
+
 export function MiniButton({ className, children, ...props }: ComponentProps<"button"> & { children: ReactNode }) {
   return (
     <button

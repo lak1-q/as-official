@@ -10,6 +10,8 @@ from pathlib import Path
 
 from ..code_runner import execute
 from .st_compiler import CompileError, Compiled, compile_st, parse_value
+from .ir import Module
+from .compiler import emit_python
 
 RUNTIME_SOURCE = (Path(__file__).parent / "runtime.py").read_text(encoding="utf-8")
 MAX_CYCLES = 500
@@ -23,10 +25,12 @@ import program
 LINE_MAP = {line_map}
 SCHEDULE = {schedule}
 MARK = {mark!r}
-p = program.P_{program}()
+context = rt.ExecutionContext()
+context.begin_scan(0)
+p = program.P_{program}(context)
 rows, error = [], None
 for cycle in range({cycles}):
-    rt.NOW_MS = cycle * {cycle_ms}
+    context.begin_scan(cycle * {cycle_ms})
     try:
         for name, value in SCHEDULE.get(str(cycle), []):
             setattr(p, "v_" + name, value)
@@ -66,18 +70,31 @@ def build_schedule(compiled: Compiled, inputs: list[dict], cycles: int) -> dict[
         cycle = int(item.get("cycle", 0))
         if not 0 <= cycle < cycles:
             raise CompileError(f"Вход «{name}»: цикл {cycle} вне симуляции (0…{cycles - 1})")
-        value = parse_value(str(item.get("value", "")), compiled.variables[name])
-        schedule.setdefault(str(cycle), []).append((name, value))
+        text = str(item.get("value", ""))
+        spec = compiled.input_specs.get(name)
+        if spec and spec.kind == "enum":
+            literal = compiled.enum_literals.get(text.strip().lower())
+            if literal and literal[2] == spec:
+                value = literal[1]
+            else:
+                value = parse_value(text, "DINT")
+                if value not in spec.values:
+                    raise CompileError(f"Вход «{name}»: значение отсутствует в перечислении {spec.name}")
+        else:
+            value = parse_value(text, compiled.variables[name])
+        if spec and spec.name == "STRING" and spec.length is not None:
+            value = value[:spec.length]
+        schedule.setdefault(str(cycle), []).append((compiled.addresses.get(name, name), value))
     return schedule
 
 
-def simulate(source: str, language: str, cycles: int, cycle_ms: int, inputs: list[dict]) -> dict:
+def simulate(source: str | Module, language: str, cycles: int, cycle_ms: int, inputs: list[dict]) -> dict:
     """Компилирует и выполняет программу. Ошибки компиляции — в errors, выполнения — в runtime_error."""
     if not 1 <= cycles <= MAX_CYCLES:
         raise CompileError(f"Число циклов — от 1 до {MAX_CYCLES}")
     if not 1 <= cycle_ms <= 60_000:
         raise CompileError("Время цикла — от 1 до 60000 мс")
-    compiled = compile_st(source, il=language == "IL")
+    compiled = emit_python(source) if isinstance(source, Module) else compile_st(source, il=language == "IL")
     schedule = build_schedule(compiled, inputs, cycles)
     mark = f"@@{secrets.token_hex(8)}@@"
     run = execute(
@@ -86,12 +103,21 @@ def simulate(source: str, language: str, cycles: int, cycle_ms: int, inputs: lis
     payload = None
     for line in run["stdout"].splitlines():
         if line.startswith(mark):
-            payload = json.loads(line[len(mark):])
+            try:
+                payload = json.loads(line[len(mark):])
+            except json.JSONDecodeError:
+                # Batch compatibility endpoint shares Python's stdout limit.
+                # Live sessions send bounded snapshots over their own protocol.
+                payload = None
     columns = [c.label for c in compiled.columns[:MAX_COLUMNS]]
-    result = {"columns": ["Цикл", "Время"] + columns, "rows": [], "runtime_error": None,
+    result = {"columns": ["Цикл", "Время"] + columns, "rows": [], "runtime_error": None, "variables": compiled.symbols,
               "timed_out": run["timed_out"], "duration_ms": run["duration_ms"]}
     if payload is not None:
         result["rows"], result["runtime_error"] = payload["rows"], payload["error"]
+        if payload["error"] and "лимит операций" in payload["error"]["message"]:
+            result["timed_out"] = True
+    elif run.get("truncated"):
+        result["runtime_error"] = {"cycle": None, "line": 0, "message": "Трасса слишком большая для пакетного запуска. Используйте непрерывную сессию ПЛК"}
     elif run["timed_out"]:
         result["runtime_error"] = {"cycle": None, "line": 0, "message": "Программа выполнялась слишком долго — проверьте циклы WHILE/REPEAT/FOR"}
     else:

@@ -109,7 +109,7 @@ def update_me(body: SettingsIn, user: User = Depends(get_current_user), db: Sess
         user.timezone = valid_timezone(body.timezone)
     if body.current_course_id is not None:
         course = db.get(Course, body.current_course_id)
-        if course is None or course.status != "published":
+        if course is None or course.status != "published" or course.kind != "course":
             raise HTTPException(422, "Такого курса нет")
         user.current_course_id = course.id
     db.commit()
